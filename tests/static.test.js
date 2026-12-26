@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FoodRepository, applyFoodChange, validateFood } from "../src/food.js";
-import { GoogleClient, addDays, calendarWindow, eventTimes, groupEvents, localDate, parseDate, suggestTask } from "../src/google.js";
+import { DriveFoodRepository, FoodRepository, applyFoodChange, validateFood } from "../src/food.js";
+import { GoogleAuthorizationError, GoogleClient, addDays, calendarWindow, eventTimes, groupEvents, localDate, parseDate, suggestTask } from "../src/google.js";
 
 const empty = () => ({ version: 1, recipes: [], meals: [], shopping: [] });
 const recipe = { id: "recipe-1", name: "Soup", ingredients: "Carrots\nOnion", instructions: "Cook", sourceUrl: "https://example.com" };
@@ -89,6 +89,62 @@ test("sync refuses oversized data before writing", async () => {
   };
   const repo = new FoodRepository("owner/private", "token", fetcher);
   await assert.rejects(repo.change({ type: "shopping-add", item: { id: "new", name: "Milk", source: "", checked: false } }), /exceeds the 1 MB/);
+});
+
+function driveMock() {
+  let data = null;
+  let version = 0;
+  const calls = [];
+  return {
+    calls,
+    client: {
+      async request(url, options = {}) {
+        calls.push({ url, options });
+        if (url.includes("uploadType=multipart")) {
+          const parts = options.body.split("\r\n\r\n");
+          data = JSON.parse(parts[2].split("\r\n--")[0]);
+          return { id: "food-file", version: String(++version) };
+        }
+        if (options.method === "PATCH") {
+          data = JSON.parse(options.body);
+          return { id: "food-file", version: String(++version) };
+        }
+        if (url.includes("alt=media")) return structuredClone(data);
+        return { files: data ? [{ id: "food-file", version: String(version) }] : [] };
+      },
+    },
+  };
+}
+
+test("Drive sync creates and updates separate data for each Google client", async () => {
+  const first = driveMock();
+  const second = driveMock();
+  const repo = new DriveFoodRepository(first.client);
+  assert.deepEqual((await repo.read()).data, empty());
+  const saved = await repo.change({ type: "recipe-add", recipe });
+  assert.equal(saved.sha, "1");
+  assert.equal((await repo.read()).data.recipes[0].name, "Soup");
+  await repo.change({ type: "shopping-add", item: { id: "item", name: "Milk", source: "", checked: false } });
+  assert.equal((await repo.read()).data.shopping[0].name, "Milk");
+  assert.deepEqual((await new DriveFoodRepository(second.client).read()).data, empty());
+  assert.match(first.calls.find((call) => call.options.method === "POST").options.body, /"parents":\["appDataFolder"\]/);
+});
+
+test("Drive sync refuses duplicate files and stale item edits", async () => {
+  const duplicate = new DriveFoodRepository({ request: async () => ({ files: [{ id: "1" }, { id: "2" }] }) });
+  await assert.rejects(duplicate.read(), /Multiple Jarvis food files/);
+  const drive = driveMock();
+  const repo = new DriveFoodRepository(drive.client);
+  await repo.change({ type: "recipe-add", recipe });
+  await assert.rejects(repo.change({ type: "recipe-edit", id: recipe.id, expected: { ...recipe, name: "Old" }, recipe }), /changed on another device/);
+  assert.equal(drive.calls.filter((call) => call.options.method === "PATCH").length, 0);
+});
+
+test("expired and revoked Google authorizations identify their client", async () => {
+  const expired = new GoogleClient("token", 0);
+  await assert.rejects(expired.request("https://example.com"), (error) => error instanceof GoogleAuthorizationError && error.client === expired);
+  const revoked = new GoogleClient("token", 60, async () => new Response(null, { status: 401 }));
+  await assert.rejects(revoked.request("https://example.com"), (error) => error instanceof GoogleAuthorizationError && error.client === revoked);
 });
 
 test("calendar windows handle month boundaries, multiday events, and dates", () => {

@@ -1,5 +1,5 @@
-import { FoodRepository, validUrl } from "./food.js";
-import { GoogleClient, SCOPES, addDays, calendarWindow, eventTimes, groupEvents, localDate, monday, parseDate, suggestTask } from "./google.js";
+import { DriveFoodRepository, validUrl } from "./food.js";
+import { CLIENT_ID, GoogleAuthorizationError, GoogleClient, SCOPES, addDays, calendarWindow, eventTimes, groupEvents, localDate, monday, parseDate, suggestTask } from "./google.js";
 
 const $ = (selector) => document.querySelector(selector);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -9,7 +9,7 @@ const attr = esc;
 const today = () => parseDate(localDate(new Date()));
 const displayDate = (date) => date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 const state = {
-  google: null, github: null, food: null, sha: null, foodBusy: false, foodDirty: false,
+  google: null, foodRepo: null, food: null, sha: null, foodBusy: false, foodDirty: false, expiryTimer: null,
   lists: [], events: [], todayEvents: [], view: "week", selected: today(), week: monday(today()), choice: null,
 };
 
@@ -21,7 +21,27 @@ function notice(message, error = false) {
 }
 
 function fail(error) {
+  if (error instanceof GoogleAuthorizationError) {
+    if (error.client !== state.google) return;
+    disconnectGoogle();
+  }
   notice(error instanceof Error ? error.message : String(error), true);
+}
+
+function disconnectGoogle() {
+  clearTimeout(state.expiryTimer);
+  state.google = null; state.foodRepo = null; state.food = null; state.sha = null;
+  state.foodDirty = false; state.foodBusy = false; state.choice = null;
+  state.lists = []; state.events = []; state.todayEvents = [];
+  $("#suggestion").textContent = "Connect Google to see tasks.";
+  $("#agenda").textContent = "Connect Google to see events.";
+  $("#task-content").textContent = "Connect Google to see tasks.";
+  $("#calendar-content").textContent = "Connect Google to see events.";
+  $("#food-content").textContent = "Loading food data...";
+  $("#food-content").inert = false;
+  $("#food-status").textContent = "Loading food data...";
+  $("#dashboard").hidden = true;
+  $("#login").hidden = false;
 }
 
 function formValues(form) {
@@ -111,15 +131,17 @@ function renderCalendar() {
 }
 
 async function loadGoogle() {
+  const google = state.google;
   const window = calendarWindow(state.view, state.selected);
   const current = today();
   const [lists, events, todayEvents] = await Promise.all([
-    state.google.loadTasks(),
-    state.google.loadEvents(window.start, window.end),
+    google.loadTasks(),
+    google.loadEvents(window.start, window.end),
     current >= window.start && current < window.end
       ? Promise.resolve(null)
-      : state.google.loadEvents(current, addDays(current, 1)),
+      : google.loadEvents(current, addDays(current, 1)),
   ]);
+  if (state.google !== google) return;
   state.lists = lists;
   state.events = events;
   state.todayEvents = groupEvents(todayEvents || events, current, addDays(current, 1))[localDate(current)];
@@ -163,7 +185,7 @@ function renderFood() {
         <button>Save</button></form>`;
     }).join("")}</div>`;
   }).join("");
-  $("#food-content").innerHTML = `<p class="muted small">Food data syncs to your private GitHub repository. Ingredients remain on the shopping list until removed; duplicates are not combined.</p>
+  $("#food-content").innerHTML = `<p class="muted small">Food data syncs privately to your Google Drive. Avoid saving on two devices at the same time. Ingredients remain on the shopping list until removed; duplicates are not combined.</p>
     <div class="food-columns"><div class="food-panel"><h3>Recipes</h3>
     <details><summary>Add recipe</summary><form data-form="recipe-add">${recipeFields()}<button>Save recipe</button></form></details>
     <button data-action="recipe-random" ${recipes.length ? "" : "disabled"}>Choose a random recipe</button>
@@ -185,13 +207,15 @@ function renderFood() {
 }
 
 async function loadFood({ quiet = false, force = false } = {}) {
-  if (!state.github || state.foodBusy || (quiet && state.foodDirty)) return;
+  if (!state.foodRepo || state.foodBusy || (quiet && state.foodDirty)) return;
+  const repo = state.foodRepo;
   state.foodBusy = true;
   if (!quiet) $("#food-content").inert = true;
   try {
-    const result = await state.github.read();
+    const result = await repo.read();
+    if (state.foodRepo !== repo) return;
     if (quiet && state.foodDirty) {
-      $("#github-status").textContent = "Food sync paused while you have unsaved form changes.";
+      $("#food-status").textContent = "Food sync paused while you have unsaved form changes.";
       return;
     }
     if (force || result.sha !== state.sha || state.food === null) {
@@ -200,30 +224,39 @@ async function loadFood({ quiet = false, force = false } = {}) {
       state.foodDirty = false;
       renderFood();
     }
-    $("#github-status").textContent = `Connected to ${state.github.repo}. Food sync is current.`;
+    $("#food-status").textContent = "Private Google Drive sync is current.";
     if (!quiet) notice("Food data refreshed.");
+  } catch (error) {
+    if (state.foodRepo === repo) $("#food-status").textContent = "Food sync failed. Refresh to retry.";
+    throw error;
   } finally {
-    state.foodBusy = false;
-    if (!quiet) $("#food-content").inert = false;
+    if (state.foodRepo === repo) {
+      state.foodBusy = false;
+      if (!quiet) $("#food-content").inert = false;
+    }
   }
 }
 
 async function saveFood(change) {
-  if (!state.github) throw new Error("Connect a private food repository first.");
+  if (!state.foodRepo) throw new Error("Connect Google first.");
   if (state.foodBusy) throw new Error("Food sync is already in progress. Try again.");
+  const repo = state.foodRepo;
   state.foodBusy = true;
   $("#food-content").inert = true;
   try {
-    const result = await state.github.change(change);
+    const result = await repo.change(change);
+    if (state.foodRepo !== repo) return;
     state.food = result.data;
     state.sha = result.sha;
     state.foodDirty = false;
     renderFood();
-    $("#github-status").textContent = `Connected to ${state.github.repo}. Food sync is current.`;
+    $("#food-status").textContent = "Private Google Drive sync is current.";
     notice("Food data saved and synced.");
   } finally {
-    state.foodBusy = false;
-    $("#food-content").inert = false;
+    if (state.foodRepo === repo) {
+      state.foodBusy = false;
+      $("#food-content").inert = false;
+    }
   }
 }
 
@@ -273,24 +306,11 @@ async function handleSubmit(form) {
 async function handleAction(button) {
   const { action, id, list, view } = button.dataset;
   if (action === "google-disconnect") {
-    state.google = null;
-    state.lists = []; state.events = []; state.todayEvents = [];
-    $("#google-status").textContent = "Not connected.";
-    $("#suggestion").textContent = "Connect Google to see tasks.";
-    $("#agenda").textContent = "Connect Google to see events.";
-    $("#task-content").textContent = "Connect Google to see tasks.";
-    $("#calendar-content").textContent = "Connect Google to see events.";
-    notice("Google disconnected. Revoke access in your Google account if desired.");
-  } else if (action === "github-disconnect") {
-    if (state.foodBusy) throw new Error("Wait for food sync to finish before disconnecting.");
-    sessionStorage.removeItem("jarvis-github");
-    state.github = null; state.food = null; state.sha = null; state.foodDirty = false;
-    $("#github-connect").elements.token.value = "";
-    $("#github-status").textContent = "Not connected. Token stays in this browser session.";
-    $("#food-content").textContent = "Connect a private GitHub repository to use food planning.";
-    notice("Food repository disconnected.");
+    if (state.foodDirty && !confirm("Discard unsaved food form changes and sign out?")) return;
+    disconnectGoogle();
+    notice("Signed out. Revoke access in your Google account if desired.");
   } else if (action === "food-refresh") {
-    if (!state.github) throw new Error("Connect a private food repository first.");
+    if (!state.foodRepo) throw new Error("Connect Google first.");
     if (state.foodDirty && !confirm("Discard unsaved food form changes and refresh?")) return;
     state.foodDirty = false;
     await loadFood({ force: true });
@@ -345,43 +365,36 @@ async function handleAction(button) {
 $("#today").textContent = today().toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 $("#google-connect").addEventListener("submit", (event) => {
   event.preventDefault();
+  const button = event.currentTarget.querySelector("button");
+  button.disabled = true;
   try {
-    const clientId = requireText(formValues(event.currentTarget).clientId, "Google client ID", 500);
     if (!globalThis.google?.accounts?.oauth2) throw new Error("Google sign-in did not load. Check your connection and reload.");
-    localStorage.setItem("jarvis-google-client-id", clientId);
     const client = globalThis.google.accounts.oauth2.initTokenClient({
-      client_id: clientId, scope: SCOPES.join(" "),
+      client_id: CLIENT_ID, scope: SCOPES.join(" "),
       callback: async (response) => {
+        button.disabled = false;
         try {
-          if (response.error || !response.access_token || !globalThis.google.accounts.oauth2.hasGrantedAllScopes(response, ...SCOPES)) throw new Error("Google did not grant both required permissions.");
+          if (response.error || !response.access_token || !Number.isFinite(response.expires_in) || response.expires_in <= 0 || !globalThis.google.accounts.oauth2.hasGrantedAllScopes(response, ...SCOPES)) throw new Error("Google did not grant all required permissions.");
           state.google = new GoogleClient(response.access_token, response.expires_in);
-          await loadGoogle();
-          $("#google-status").textContent = "Google connected.";
+          state.foodRepo = new DriveFoodRepository(state.google);
+          state.expiryTimer = setTimeout(() => {
+            const dirty = state.foodDirty;
+            disconnectGoogle();
+            notice(dirty ? "Google authorization expired. Unsaved food form changes were discarded; connect again." : "Google authorization expired. Connect again.", true);
+          }, response.expires_in * 1000);
+          $("#login").hidden = true;
+          $("#dashboard").hidden = false;
           notice("Google connected.");
+          await Promise.all([loadGoogle(), loadFood()]);
         } catch (error) { fail(error); }
       },
-      error_callback: () => fail(new Error("Google sign-in was interrupted or blocked.")),
+      error_callback: () => {
+        button.disabled = false;
+        fail(new Error("Google sign-in was interrupted or blocked."));
+      },
     });
-    client.requestAccessToken();
-  } catch (error) { fail(error); }
-});
-
-$("#github-connect").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  try {
-    if (state.foodBusy) throw new Error("Wait for food sync to finish before connecting.");
-    if (state.foodDirty && !confirm("Discard unsaved food form changes and connect another repository?")) return;
-    const { repo, token } = formValues(form);
-    const github = new FoodRepository(repo.trim(), token);
-    const result = await github.read();
-    sessionStorage.setItem("jarvis-github", JSON.stringify({ repo: github.repo, token: github.token }));
-    state.github = github; state.food = result.data; state.sha = result.sha; state.foodDirty = false;
-    form.elements.token.value = "";
-    $("#github-status").textContent = `Connected to ${github.repo}. Food sync is current.`;
-    renderFood();
-    notice("Private food repository connected.");
-  } catch (error) { fail(error); }
+    client.requestAccessToken({ prompt: "select_account" });
+  } catch (error) { button.disabled = false; fail(error); }
 });
 
 document.addEventListener("submit", async (event) => {
@@ -401,21 +414,12 @@ document.addEventListener("click", async (event) => {
 $("#food-content").addEventListener("input", () => { state.foodDirty = true; });
 $("#food-content").addEventListener("change", () => { state.foodDirty = true; });
 
-try {
-  $("#google-connect").elements.clientId.value = localStorage.getItem("jarvis-google-client-id") || "";
-  const stored = sessionStorage.getItem("jarvis-github");
-  if (stored) {
-    const { repo, token } = JSON.parse(stored);
-    state.github = new FoodRepository(repo, token);
-    $("#github-connect").elements.repo.value = repo;
-    loadFood({ quiet: true }).catch(fail);
-  }
-} catch (error) { fail(error); }
+try { sessionStorage.removeItem("jarvis-github"); } catch (error) { fail(error); }
 
 setInterval(() => {
-  if (!document.hidden && state.github && !state.foodDirty) {
+  if (!document.hidden && state.foodRepo && !state.foodDirty) {
     loadFood({ quiet: true }).catch((error) => {
-      $("#github-status").textContent = "Food sync failed. Your saved data has not been overwritten.";
+      $("#food-status").textContent = "Food sync failed. Refresh to retry.";
       fail(error);
     });
   }

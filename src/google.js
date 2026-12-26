@@ -3,7 +3,9 @@ const EVENTS = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 export const SCOPES = [
   "https://www.googleapis.com/auth/tasks",
   "https://www.googleapis.com/auth/calendar.events",
+  "https://www.googleapis.com/auth/drive.appdata",
 ];
+export const CLIENT_ID = "284927355025-7pf92g6l93tksoehmkrjdhedd1k5ug6r.apps.googleusercontent.com";
 
 export function localDate(date) {
   const y = date.getFullYear();
@@ -101,6 +103,13 @@ export function eventTimes(start, end, allDay) {
   return { start: { dateTime: start }, end: { dateTime: end } };
 }
 
+export class GoogleAuthorizationError extends Error {
+  constructor(message, client) {
+    super(message);
+    this.client = client;
+  }
+}
+
 export class GoogleClient {
   constructor(token, expiresIn, fetcher = (...args) => globalThis.fetch(...args)) {
     this.token = token;
@@ -109,12 +118,13 @@ export class GoogleClient {
   }
 
   async request(url, options = {}) {
-    if (Date.now() >= this.expiresAt) throw new Error("Google authorization expired. Connect Google again.");
+    if (Date.now() >= this.expiresAt) throw new GoogleAuthorizationError("Google authorization expired. Connect Google again.", this);
     const response = await this.fetcher(url, {
       ...options,
       headers: { Authorization: `Bearer ${this.token}`, ...(options.body ? { "Content-Type": "application/json" } : {}) },
       signal: AbortSignal.timeout(20000),
     });
+    if (response.status === 401) throw new GoogleAuthorizationError("Google authorization expired or was revoked. Connect Google again.", this);
     if (!response.ok) throw new Error(`Google request failed (${response.status}). Check permissions or reconnect Google.`);
     return response.status === 204 ? null : response.json();
   }
