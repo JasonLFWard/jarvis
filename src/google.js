@@ -1,0 +1,162 @@
+const TASKS = "https://tasks.googleapis.com/tasks/v1";
+const EVENTS = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+export const SCOPES = [
+  "https://www.googleapis.com/auth/tasks",
+  "https://www.googleapis.com/auth/calendar.events",
+];
+
+export function localDate(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function parseDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) throw new Error("Enter a valid date.");
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if (localDate(date) !== value) throw new Error("Enter a valid date.");
+  return date;
+}
+
+export function addDays(date, count) {
+  const result = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  result.setDate(result.getDate() + count);
+  return result;
+}
+
+export function monday(date) {
+  return addDays(date, -((date.getDay() + 6) % 7));
+}
+
+export function calendarWindow(view, selected) {
+  if (view === "day") return { start: selected, end: addDays(selected, 1), previous: addDays(selected, -1), next: addDays(selected, 1) };
+  if (view === "week") return { start: monday(selected), end: addDays(monday(selected), 7), previous: addDays(selected, -7), next: addDays(selected, 7) };
+  if (view !== "month") throw new Error("Invalid calendar view.");
+  const first = new Date(selected.getFullYear(), selected.getMonth(), 1);
+  const next = new Date(selected.getFullYear(), selected.getMonth() + 1, 1);
+  const previous = new Date(selected.getFullYear(), selected.getMonth() - 1, 1);
+  const last = addDays(next, -1);
+  return { start: monday(first), end: addDays(monday(last), 7), previous, next };
+}
+
+export function groupEvents(events, start, end) {
+  const days = {};
+  for (let day = start; day < end; day = addDays(day, 1)) days[localDate(day)] = [];
+  for (const event of events) {
+    let first, last;
+    if (event.start?.date && event.end?.date) {
+      first = parseDate(event.start.date);
+      last = addDays(parseDate(event.end.date), -1);
+    } else if (event.start?.dateTime && event.end?.dateTime) {
+      first = new Date(event.start.dateTime);
+      last = new Date(new Date(event.end.dateTime).getTime() - 1);
+      if (Number.isNaN(first.valueOf()) || Number.isNaN(last.valueOf())) throw new Error("Google returned an invalid event time.");
+    } else {
+      throw new Error("Google returned an event without a valid start and end.");
+    }
+    for (let day = new Date(first.getFullYear(), first.getMonth(), first.getDate()); day <= last && day < end; day = addDays(day, 1)) {
+      if (day >= start) days[localDate(day)].push(event);
+    }
+  }
+  return days;
+}
+
+export function suggestTask(lists) {
+  const candidates = [];
+  for (const list of lists) {
+    for (const task of list.tasks) {
+      if (task.status === "completed") continue;
+      const dates = [];
+      const deadline = task.deadline?.date;
+      if (deadline?.year && deadline?.month && deadline?.day) {
+        dates.push([`${deadline.year}-${String(deadline.month).padStart(2, "0")}-${String(deadline.day).padStart(2, "0")}`, "Deadline"]);
+      }
+      if (task.due) dates.push([task.due.slice(0, 10), "Scheduled"]);
+      dates.sort((a, b) => a[0].localeCompare(b[0]));
+      candidates.push({ title: task.title || "Untitled task", list: list.title, date: dates[0]?.[0] || "9999-12-31", reason: dates[0]?.[1] || "" });
+    }
+  }
+  candidates.sort((a, b) => a.date.localeCompare(b.date));
+  return candidates[0] || null;
+}
+
+export function eventTimes(start, end, allDay) {
+  if (allDay) {
+    parseDate(start);
+    parseDate(end);
+    if (end <= start) throw new Error("The all-day end date must be after the start date.");
+    return { start: { date: start }, end: { date: end } };
+  }
+  const pattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+  const startTime = new Date(start);
+  const endTime = new Date(end);
+  if (!pattern.test(start) || !pattern.test(end) || Number.isNaN(startTime.valueOf()) || Number.isNaN(endTime.valueOf())) {
+    throw new Error("Timed events require dates, seconds, and a UTC offset.");
+  }
+  parseDate(start.slice(0, 10));
+  parseDate(end.slice(0, 10));
+  if (endTime <= startTime) throw new Error("The event end must be after its start.");
+  return { start: { dateTime: start }, end: { dateTime: end } };
+}
+
+export class GoogleClient {
+  constructor(token, expiresIn, fetcher = (...args) => globalThis.fetch(...args)) {
+    this.token = token;
+    this.expiresAt = Date.now() + expiresIn * 1000;
+    this.fetcher = fetcher;
+  }
+
+  async request(url, options = {}) {
+    if (Date.now() >= this.expiresAt) throw new Error("Google authorization expired. Connect Google again.");
+    const response = await this.fetcher(url, {
+      ...options,
+      headers: { Authorization: `Bearer ${this.token}`, ...(options.body ? { "Content-Type": "application/json" } : {}) },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!response.ok) throw new Error(`Google request failed (${response.status}). Check permissions or reconnect Google.`);
+    return response.status === 204 ? null : response.json();
+  }
+
+  async pages(url, parameters) {
+    const items = [];
+    let token;
+    do {
+      const params = new URLSearchParams(parameters);
+      if (token) params.set("pageToken", token);
+      const result = await this.request(`${url}?${params}`);
+      items.push(...(result.items || []));
+      token = result.nextPageToken;
+    } while (token);
+    return items;
+  }
+
+  async loadTasks() {
+    const lists = await this.pages(`${TASKS}/users/@me/lists`, { maxResults: "100" });
+    return Promise.all(lists.map(async (list) => ({
+      id: list.id, title: list.title,
+      tasks: await this.pages(`${TASKS}/lists/${encodeURIComponent(list.id)}/tasks`, {
+        maxResults: "100", showCompleted: "true", showHidden: "true", showAssigned: "true",
+      }),
+    })));
+  }
+
+  loadEvents(start, end) {
+    return this.pages(EVENTS, {
+      timeMin: start.toISOString(), timeMax: end.toISOString(), singleEvents: "true",
+      orderBy: "startTime", maxResults: "250",
+    });
+  }
+
+  task(action, listId, taskId, body) {
+    let url = `${TASKS}/lists/${encodeURIComponent(listId)}/tasks`;
+    if (taskId) url += `/${encodeURIComponent(taskId)}`;
+    return this.request(url, { method: action === "create" ? "POST" : action === "delete" ? "DELETE" : "PATCH", ...(body ? { body: JSON.stringify(body) } : {}) });
+  }
+
+  event(action, eventId, body) {
+    const url = eventId ? `${EVENTS}/${encodeURIComponent(eventId)}` : EVENTS;
+    return this.request(url, { method: action === "create" ? "POST" : action === "delete" ? "DELETE" : "PATCH", ...(body ? { body: JSON.stringify(body) } : {}) });
+  }
+}

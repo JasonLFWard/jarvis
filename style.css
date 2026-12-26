@@ -1,0 +1,65 @@
+:root { color-scheme: light; font: 14px Tahoma, "Segoe UI", sans-serif; color: #202020; background: #cadbed; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1500px; margin: 14px auto; padding: 0 14px 18px; background: #ece9d8; border: 2px solid #1761c4; border-radius: 7px 7px 0 0; }
+.topbar { display: flex; justify-content: space-between; gap: 10px; align-items: center; margin: 0 -14px; padding: 12px; color: white; background: linear-gradient(#428ded, #0753c1); }
+.topbar nav { display: flex; gap: 12px; }
+.topbar a { color: white; }
+.hero { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; }
+h1 { margin: 0; color: #143b71; font-size: 1.35rem; }
+h2 { font-size: 1rem; margin: 0 0 7px; }
+h3 { font-size: .95rem; margin: 10px 0 6px; color: #173c70; }
+p { line-height: 1.4; }
+.muted { color: #505a67; }
+.small { font-size: .84rem; }
+.columns, .dashboard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.dashboard-grid { grid-template-columns: minmax(290px, .7fr) minmax(0, 1.65fr); margin-top: 10px; align-items: start; }
+section, .connections, .notice { min-width: 0; background: white; border: 1px solid #7d9fca; border-radius: 4px; }
+.connections, .notice { margin-top: 10px; padding: 10px; }
+.notice.error { border-left: 4px solid #b42c22; }
+.section-title { margin: 0; padding: 9px; color: white; background: linear-gradient(#4b98ed, #1a65c5); }
+.content { padding: 10px; }
+#food { margin-top: 10px; }
+button { min-height: 30px; padding: 4px 11px; color: #111; background: linear-gradient(#fff, #ece9d8); border: 1px solid #718caf; border-radius: 3px; font: inherit; cursor: pointer; }
+button:hover { border-color: #d58e18; }
+button:disabled { opacity: .6; cursor: default; }
+.danger { color: #a3261c; }
+input:not([type=checkbox]), textarea, select { display: block; width: 100%; min-width: 0; padding: 5px; margin: 3px 0 7px; border: 1px solid #7f9db9; font: inherit; }
+textarea { resize: vertical; }
+label { display: block; margin-top: 6px; font-size: .85rem; }
+form { margin: 7px 0; }
+details { margin: 6px 0; min-width: 0; }
+summary { cursor: pointer; color: #164d91; }
+a { color: #164d91; }
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid #1e5ab4; outline-offset: 2px; }
+ul { list-style: none; margin: 6px 0; padding: 0; }
+li { overflow-wrap: anywhere; }
+.task-scroll, .food-scroll, .agenda-list { max-height: 34rem; overflow-y: auto; }
+.agenda-list { max-height: 14rem; }
+.task-list > li, .food-list > li { padding: 8px 2px; border-top: 1px solid #dedfe2; }
+.task-actions, .toolbar, .food-links { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.task-actions form { margin: 4px 0; }
+.list-heading { padding: 6px; background: #e6effc; border: 1px solid #cadcf2; }
+.calendar-scroll { overflow-x: auto; }
+.calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(115px, 1fr)); gap: 2px; background: #b8cce4; border: 1px solid #a8bfdc; }
+.calendar-grid.view-day { grid-template-columns: minmax(240px, 1fr); }
+.calendar-day { min-height: 100px; padding: 6px; background: #fff; overflow-wrap: anywhere; }
+.calendar-day.today { background: #fffce9; box-shadow: inset 0 0 0 2px #e6a43b; }
+.calendar-day.outside { background: #f0f1f3; color: #606870; }
+.calendar-day li, .agenda-list li { margin: 4px 0; padding: 5px; border: 1px solid #9dbbe1; background: #e8f2ff; }
+.calendar-day small, .agenda-list small { display: block; }
+.food-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; }
+.food-panel { min-width: 0; padding: 8px; border: 1px solid #a8bfdc; background: #f9fbfe; }
+.meal-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 6px; }
+.meal-day { padding: 7px; border: 1px solid #b5cbe4; background: #fff; }
+.checked-item { text-decoration: line-through; color: #626b76; }
+.recipe-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 1000px) { main { margin: 0; } .dashboard-grid { grid-template-columns: 1fr; } }
+@media (max-width: 650px) {
+  main { padding: 0 8px 12px; border-radius: 0; }
+  .topbar { margin: 0 -8px; }
+  .topbar nav { gap: 6px; }
+  .columns { grid-template-columns: 1fr; }
+  .calendar-grid:not(.view-day) { grid-template-columns: repeat(7, minmax(145px, 1fr)); }
+  button { min-height: 44px; }
+}

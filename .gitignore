@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.py[cod]
+client_secret.json
+food.sqlite3
+food.sqlite3-journal
+food.sqlite3-wal
+food.sqlite3-shm

@@ -1,0 +1,136 @@
+<section class="food-section" id="food" aria-labelledby="food-title">
+  <div class="section-heading">
+    <div class="heading-group"><span class="section-icon" aria-hidden="true">F</span><h2 id="food-title">Food</h2></div>
+  </div>
+  <p class="muted small">Recipes, meal plans, and shopping items are stored on this computer.</p>
+  <div class="food-columns">
+    <div class="food-panel">
+      <h3>Recipes</h3>
+      <details>
+        <summary>Add recipe</summary>
+        <form method="post" action="{{ url_for('change_recipe', action='create') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{{ calendar_context() }}
+          <label>Name <input name="name" maxlength="200" required></label>
+          <label>Ingredients, one per line <textarea name="ingredients" maxlength="20000" rows="4"></textarea></label>
+          <label>Instructions or notes <textarea name="instructions" maxlength="20000" rows="4"></textarea></label>
+          <label>Recipe link (optional) <input name="source_url" type="url" maxlength="2048"></label>
+          <button>Save recipe</button>
+        </form>
+      </details>
+      <form method="post" action="{{ url_for('random_recipe') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{{ calendar_context() }}
+        <button{% if not recipes %} disabled{% endif %}>Choose a random recipe</button>
+      </form>
+      {% if food_choice %}<p>Random choice: <a href="#recipe-{{ food_choice.id }}">{{ food_choice.name }}</a></p>{% endif %}
+      <div class="food-scroll" role="region" aria-label="Saved recipes" tabindex="0">
+        {% for recipe in recipes %}
+        <details id="recipe-{{ recipe.id }}">
+          <summary>{{ recipe.name }}</summary>
+          {% if recipe.source_url %}<p><a href="{{ recipe.source_url }}" target="_blank" rel="noopener noreferrer">Open recipe link</a></p>{% endif %}
+          {% if recipe.ingredients %}<strong>Ingredients</strong><p class="recipe-text">{{ recipe.ingredients }}</p>{% endif %}
+          {% if recipe.instructions %}<strong>Instructions / notes</strong><p class="recipe-text">{{ recipe.instructions }}</p>{% endif %}
+          <details>
+            <summary>Edit recipe</summary>
+            <form method="post" action="{{ url_for('change_recipe', action='edit') }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{{ calendar_context() }}
+              <input type="hidden" name="recipe_id" value="{{ recipe.id }}">
+              <label>Name <input name="name" maxlength="200" value="{{ recipe.name }}" required></label>
+              <label>Ingredients, one per line <textarea name="ingredients" maxlength="20000" rows="4">{{ recipe.ingredients }}</textarea></label>
+              <label>Instructions or notes <textarea name="instructions" maxlength="20000" rows="4">{{ recipe.instructions }}</textarea></label>
+              <label>Recipe link (optional) <input name="source_url" type="url" maxlength="2048" value="{{ recipe.source_url }}"></label>
+              <button>Save changes</button>
+            </form>
+          </details>
+          <form method="post" action="{{ url_for('change_recipe', action='delete') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{{ calendar_context() }}
+            <input type="hidden" name="recipe_id" value="{{ recipe.id }}">
+            <label><input type="checkbox" name="confirm" value="yes" required> Delete recipe and remove it from scheduled meals</label>
+            <button class="danger">Delete recipe</button>
+          </form>
+        </details>
+        {% else %}<p class="muted small">No saved recipes.</p>{% endfor %}
+      </div>
+      <h3>Recipe websites</h3>
+      <div class="food-links">
+        <a href="https://www.allrecipes.com/" target="_blank" rel="noopener noreferrer">Allrecipes</a>
+        <a href="https://www.budgetbytes.com/" target="_blank" rel="noopener noreferrer">Budget Bytes</a>
+        <a href="https://www.bbcgoodfood.com/" target="_blank" rel="noopener noreferrer">Good Food</a>
+        <a href="https://www.simplyrecipes.com/" target="_blank" rel="noopener noreferrer">Simply Recipes</a>
+      </div>
+    </div>
+    <div class="food-panel">
+      <h3>Shopping list</h3>
+      <p class="muted small">Scheduling a recipe adds its ingredients. Items remain until removed; duplicates are not combined.</p>
+      <form method="post" action="{{ url_for('change_shopping', action='add') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{{ calendar_context() }}
+        <label>Add item <input name="name" maxlength="500" required></label>
+        <button>Add item</button>
+      </form>
+      <div class="food-scroll" role="region" aria-label="Shopping items" tabindex="0">
+        <ul class="food-list">
+          {% for item in shopping %}
+          <li>
+            <span{% if item.checked %} class="checked-item"{% endif %}>{{ item.name }}</span>
+            {% if item.source %}<br><small class="muted">From {{ item.source }}</small>{% endif %}
+            <div class="task-actions">
+              <form method="post" action="{{ url_for('change_shopping', action='check') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{{ calendar_context() }}
+                <input type="hidden" name="item_id" value="{{ item.id }}">
+                <input type="hidden" name="checked" value="{{ 0 if item.checked else 1 }}">
+                <button aria-label="{{ 'Uncheck' if item.checked else 'Check off' }} {{ item.name }}">{{ 'Uncheck' if item.checked else 'Check off' }}</button>
+              </form>
+              <form method="post" action="{{ url_for('change_shopping', action='delete') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{{ calendar_context() }}
+                <input type="hidden" name="item_id" value="{{ item.id }}">
+                <button class="danger" aria-label="Remove {{ item.name }}">Remove</button>
+              </form>
+            </div>
+            <details>
+              <summary>Edit item</summary>
+              <form method="post" action="{{ url_for('change_shopping', action='edit') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{{ calendar_context() }}
+                <input type="hidden" name="item_id" value="{{ item.id }}">
+                <label>Item <input name="name" maxlength="500" value="{{ item.name }}" required></label>
+                <button>Save item</button>
+              </form>
+            </details>
+          </li>
+          {% else %}<li class="muted">Shopping list is empty.</li>{% endfor %}
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="food-panel" style="margin-top: 10px;">
+    <h3>Weekly meal plan</h3>
+    <nav class="calendar-nav" aria-label="Meal plan week">
+      <a class="page-link" href="{{ url_for('index', view=view, date=selected.isoformat(), week=food_previous.isoformat(), _anchor='food') }}">← Previous week</a>
+      <strong>{{ food_week.strftime('%b %d') }} – {{ food_days[-1].strftime('%b %d, %Y') }}</strong>
+      <a class="page-link" href="{{ url_for('index', view=view, date=selected.isoformat(), week=food_next.isoformat(), _anchor='food') }}">Next week →</a>
+      <a class="page-link" href="{{ url_for('index', view=view, date=selected.isoformat(), week=today.isoformat(), _anchor='food') }}">Current week</a>
+    </nav>
+    <p class="muted small">Select a recipe and save a meal slot. Select “No meal” to remove it.</p>
+    <div class="meal-days">
+      {% for day in food_days %}
+      <div class="meal-day">
+        <strong>{{ day.strftime('%a, %b %d') }}</strong>
+        {% for slot in meal_slots %}
+        <form method="post" action="{{ url_for('change_meal') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{{ calendar_context() }}
+          <input type="hidden" name="day" value="{{ day.isoformat() }}">
+          <input type="hidden" name="slot" value="{{ slot }}">
+          <label>{{ slot }}
+            <select name="recipe_id" aria-label="{{ slot }} for {{ day.strftime('%A, %B %d') }}">
+              <option value="">No meal</option>
+              {% for recipe in recipes %}
+              <option value="{{ recipe.id }}"{% if meals.get((day.isoformat(), slot)) == recipe.id %} selected{% endif %}>{{ recipe.name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <button aria-label="Save {{ slot }} for {{ day.strftime('%A, %B %d') }}">Save</button>
+        </form>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>

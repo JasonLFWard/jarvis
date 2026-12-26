@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://api.github.com https://tasks.googleapis.com https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>Jarvis - Dashboard</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://accounts.google.com/gsi/client" async></script>
+  <script type="module" src="src/app.js"></script>
+</head>
+<body>
+<main>
+  <header class="topbar">
+    <strong>Jarvis</strong>
+    <nav aria-label="Dashboard sections"><a href="#overview">Overview</a><a href="#tasks">Tasks</a><a href="#calendar">Calendar</a><a href="#food">Food</a></nav>
+  </header>
+  <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+  <details class="connections" open>
+    <summary>Connections</summary>
+    <div class="columns">
+      <form id="google-connect">
+        <h2>Google Tasks and Calendar</h2>
+        <label>Google OAuth client ID <input name="clientId" required autocomplete="off"></label>
+        <button>Connect Google</button>
+        <button type="button" data-action="google-disconnect">Disconnect</button>
+        <p id="google-status" class="muted">Not connected.</p>
+      </form>
+      <form id="github-connect">
+        <h2>Private food repository</h2>
+        <label>Repository (owner/name) <input name="repo" required autocomplete="off" placeholder="owner/jarvis-food-backup"></label>
+        <label>Fine-grained GitHub token <input name="token" type="password" required autocomplete="off"></label>
+        <button>Connect food sync</button>
+        <button type="button" data-action="food-refresh">Refresh food data</button>
+        <button type="button" data-action="github-disconnect">Disconnect</button>
+        <p id="github-status" class="muted">Not connected. Token stays in this browser session.</p>
+      </form>
+    </div>
+    <p class="muted">Setup instructions are in the project README. Do not enter credentials on a shared device.</p>
+  </details>
+  <div class="hero"><h1>Dashboard</h1><span id="today"></span></div>
+  <div class="columns" id="overview">
+    <section><h2 class="section-title">Next task to focus on</h2><div id="suggestion" class="content muted">Connect Google to see tasks.</div></section>
+    <section><h2 class="section-title">Today's schedule</h2><div id="agenda" class="content muted">Connect Google to see events.</div></section>
+  </div>
+  <div class="dashboard-grid">
+    <section id="tasks"><h2 class="section-title">Tasks</h2><div id="task-content" class="content muted">Connect Google to see tasks.</div></section>
+    <section id="calendar"><h2 class="section-title">Calendar</h2><div id="calendar-content" class="content muted">Connect Google to see events.</div></section>
+  </div>
+  <section id="food"><h2 class="section-title">Food</h2><div id="food-content" class="content muted">Connect a private GitHub repository to use food planning.</div></section>
+</main>
+</body>
+</html>
