@@ -2,9 +2,58 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DriveFoodRepository, FoodRepository, applyFoodChange, validateFood } from "../src/food.js";
 import { GoogleAuthorizationError, GoogleClient, addDays, calendarWindow, eventTimes, groupEvents, localDate, parseDate, suggestTask } from "../src/google.js";
+import { importRecipe } from "../src/recipe-import.js";
 
 const empty = () => ({ version: 1, recipes: [], meals: [], shopping: [] });
 const recipe = { id: "recipe-1", name: "Soup", ingredients: "Carrots\nOnion", instructions: "Cook", sourceUrl: "https://example.com" };
+
+function importFixture() {
+  return {
+    recipe: {
+      name: "Example soup",
+      ingredients: [{ qty: 2, unit: "g", name: "carrot", note: null }, { qty: null, unit: "to_taste", name: "salt" }],
+      steps: ["Mix.", "Cook."],
+      attribution: {
+        credit: "Example authors", url: "https://example.com/source", revision_url: "https://example.com/revision",
+        history_url: "https://example.com/history", license: "CC-BY-SA-4.0", license_url: "https://creativecommons.org/licenses/by-sa/4.0/",
+        changes: "Edited and translated.", machine_translated: true,
+      },
+    },
+  };
+}
+
+test("recipe import uses the official API and preserves source attribution on save and edit", async () => {
+  let request;
+  const url = "https://cookbook.airon.app/#/en/r/plwb-7497";
+  const imported = await importRecipe(url, async (endpoint, options) => {
+    request = { endpoint, options };
+    return Response.json(importFixture());
+  });
+  assert.equal(request.endpoint, "https://recipes.airon.app/v1/recipes/plwb:7497?lang=en");
+  assert.equal(request.options.credentials, "omit");
+  assert.equal(imported.ingredients, "2 g carrot\nto taste salt");
+  assert.equal(imported.instructions, "Mix.\n\nCook.");
+  assert.equal(imported.attribution.machineTranslated, true);
+  const saved = { id: "imported", ...imported };
+  const data = applyFoodChange(empty(), { type: "recipe-add", recipe: saved });
+  const edited = applyFoodChange(data, {
+    type: "recipe-edit", id: saved.id, expected: saved,
+    recipe: { id: saved.id, name: "My soup", ingredients: saved.ingredients, instructions: saved.instructions, sourceUrl: url },
+  });
+  assert.deepEqual(edited.recipes[0].attribution, saved.attribution);
+});
+
+test("recipe import rejects unsupported links and incomplete source metadata without changing a recipe", async () => {
+  let calls = 0;
+  const fetcher = async () => { calls++; return Response.json(importFixture()); };
+  await assert.rejects(importRecipe("https://example.com/recipe", fetcher), /not supported/);
+  await assert.rejects(importRecipe("https://cookbook.airon.app.evil.example/#/en/r/plwb-1", fetcher), /not supported/);
+  assert.equal(calls, 0);
+  const invalid = importFixture();
+  delete invalid.recipe.attribution.history_url;
+  await assert.rejects(importRecipe("https://cookbook.airon.app/#/en/r/plwb-1", async () => Response.json(invalid)), /source information is incomplete/);
+  await assert.rejects(importRecipe("https://cookbook.airon.app/#/en/r/plwb-1", async () => new Response(null, { status: 404 })), /404/);
+});
 
 test("meal scheduling copies ingredients once and removing a meal preserves them", () => {
   const data = applyFoodChange(empty(), { type: "recipe-add", recipe });

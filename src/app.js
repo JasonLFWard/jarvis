@@ -1,5 +1,6 @@
 import { DriveFoodRepository, validUrl } from "./food.js";
 import { CLIENT_ID, GoogleAuthorizationError, GoogleClient, SCOPES, addDays, calendarWindow, eventTimes, groupEvents, localDate, monday, parseDate, suggestTask } from "./google.js";
+import { importRecipe } from "./recipe-import.js";
 
 const $ = (selector) => document.querySelector(selector);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -8,6 +9,7 @@ const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
 const attr = esc;
 const today = () => parseDate(localDate(new Date()));
 const displayDate = (date) => date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+const importedAttribution = new WeakMap();
 const state = {
   google: null, foodRepo: null, food: null, sha: null, foodBusy: false, foodDirty: false, expiryTimer: null,
   lists: [], events: [], todayEvents: [], view: "week", selected: today(), week: monday(today()), choice: null,
@@ -150,11 +152,24 @@ async function loadGoogle() {
   renderCalendar();
 }
 
-function recipeFields(recipe = {}) {
+function recipeFields(recipe = {}, canImport = false) {
   return `<label>Name <input name="name" maxlength="200" value="${attr(recipe.name || "")}" required></label>
     <label>Ingredients, one per line <textarea name="ingredients" maxlength="20000" rows="4">${esc(recipe.ingredients || "")}</textarea></label>
     <label>Instructions or notes <textarea name="instructions" maxlength="20000" rows="4">${esc(recipe.instructions || "")}</textarea></label>
-    <label>Recipe link (optional) <input name="sourceUrl" type="url" maxlength="2048" value="${attr(recipe.sourceUrl || "")}"></label>`;
+    <label>Recipe link (optional) <input name="sourceUrl" type="url" maxlength="2048" value="${attr(recipe.sourceUrl || "")}"></label>
+    ${canImport ? `<button type="button" data-action="recipe-import">Try importing link</button>
+      <p class="muted small">Imports supported Open Recipe Corpus links. Other sites require manual entry.</p>
+      <div class="import-attribution"></div>` : ""}`;
+}
+
+function attributionMarkup(credit) {
+  if (!credit) return "";
+  return `<p class="small">Source: <a href="${attr(credit.url)}" target="_blank" rel="noopener noreferrer">${esc(credit.credit)}</a>
+    (<a href="${attr(credit.revisionUrl)}" target="_blank" rel="noopener noreferrer">revision</a>,
+    <a href="${attr(credit.historyUrl)}" target="_blank" rel="noopener noreferrer">history</a>).
+    <a href="${attr(credit.licenseUrl)}" target="_blank" rel="noopener noreferrer">${esc(credit.license)}</a>.
+    ${esc(credit.changes)}${credit.machineTranslated ? " Machine-translated." : ""}
+    The recipe may have been edited in Jarvis.</p>`;
 }
 
 function renderFood() {
@@ -164,6 +179,7 @@ function renderFood() {
   const recipeList = orderedRecipes.map((recipe) => `<details id="recipe-${attr(recipe.id)}">
     <summary>${esc(recipe.name)}</summary>
     ${recipe.sourceUrl ? `<p><a href="${attr(recipe.sourceUrl)}" target="_blank" rel="noopener noreferrer">Open recipe link</a></p>` : ""}
+    ${attributionMarkup(recipe.attribution)}
     ${recipe.ingredients ? `<strong>Ingredients</strong><p class="recipe-text">${esc(recipe.ingredients)}</p>` : ""}
     ${recipe.instructions ? `<strong>Instructions / notes</strong><p class="recipe-text">${esc(recipe.instructions)}</p>` : ""}
     <details><summary>Edit recipe</summary><form data-form="recipe-edit" data-id="${attr(recipe.id)}">${recipeFields(recipe)}<button>Save changes</button></form></details>
@@ -187,11 +203,13 @@ function renderFood() {
   }).join("");
   $("#food-content").innerHTML = `<p class="muted small">Food data syncs privately to your Google Drive. Avoid saving on two devices at the same time. Ingredients remain on the shopping list until removed; duplicates are not combined.</p>
     <div class="food-columns"><div class="food-panel"><h3>Recipes</h3>
-    <details><summary>Add recipe</summary><form data-form="recipe-add">${recipeFields()}<button>Save recipe</button></form></details>
+    <details><summary>Add recipe</summary><form data-form="recipe-add">${recipeFields({}, true)}<button>Save recipe</button></form></details>
     <button data-action="recipe-random" ${recipes.length ? "" : "disabled"}>Choose a random recipe</button>
     ${choice ? `<p>Random choice: <a href="#recipe-${attr(choice.id)}">${esc(choice.name)}</a></p>` : ""}
     <div class="food-scroll" role="region" aria-label="Saved recipes" tabindex="0">${recipeList || '<p class="muted">No saved recipes.</p>'}</div>
-    <h3>Recipe websites</h3><div class="food-links">
+    <h3>Recipe websites</h3>
+    <p class="muted small">Try importing individual recipe links from <a href="https://cookbook.airon.app/" target="_blank" rel="noopener noreferrer">Open Recipe Corpus cookbook</a>. Some recipes may not be available in its API.</p>
+    <p class="muted small">Other sites (manual entry):</p><div class="food-links">
     <a href="https://www.allrecipes.com/" target="_blank" rel="noopener noreferrer">Allrecipes</a>
     <a href="https://www.budgetbytes.com/" target="_blank" rel="noopener noreferrer">Budget Bytes</a>
     <a href="https://www.bbcgoodfood.com/" target="_blank" rel="noopener noreferrer">Good Food</a>
@@ -260,12 +278,13 @@ async function saveFood(change) {
   }
 }
 
-function savedRecipe(values, id) {
+function savedRecipe(values, id, attribution) {
   const sourceUrl = (values.sourceUrl || "").trim();
   if (!validUrl(sourceUrl)) throw new Error("Recipe links must be HTTP or HTTPS URLs.");
   return {
     id, name: requireText(values.name, "Recipe name", 200),
     ingredients: (values.ingredients || "").trim(), instructions: (values.instructions || "").trim(), sourceUrl,
+    ...(attribution ? { attribution } : {}),
   };
 }
 
@@ -286,7 +305,7 @@ async function handleSubmit(form) {
     await loadGoogle();
     notice("Event saved.");
   } else if (action === "recipe-add") {
-    await saveFood({ type: action, recipe: savedRecipe(values, crypto.randomUUID()) });
+    await saveFood({ type: action, recipe: savedRecipe(values, crypto.randomUUID(), importedAttribution.get(form)) });
   } else if (action === "recipe-edit") {
     const expected = state.food.recipes.find((item) => item.id === form.dataset.id);
     if (!expected) throw new Error("Recipe not found. Refresh food data.");
@@ -314,6 +333,28 @@ async function handleAction(button) {
     if (state.foodDirty && !confirm("Discard unsaved food form changes and refresh?")) return;
     state.foodDirty = false;
     await loadFood({ force: true });
+  } else if (action === "recipe-import") {
+    const form = button.closest("form");
+    const repo = state.foodRepo;
+    const link = form.elements.sourceUrl.value.trim();
+    if ([form.elements.name.value, form.elements.ingredients.value, form.elements.instructions.value].some((value) => value.trim()) &&
+        !confirm("Replace the recipe name, ingredients, and instructions with the imported data?")) return;
+    state.foodDirty = true;
+    form.inert = true;
+    try {
+      const recipe = await importRecipe(link);
+      if (state.foodRepo !== repo || !form.isConnected) return;
+      form.elements.name.value = recipe.name;
+      form.elements.ingredients.value = recipe.ingredients;
+      form.elements.instructions.value = recipe.instructions;
+      importedAttribution.set(form, recipe.attribution);
+      form.querySelector(".import-attribution").innerHTML = attributionMarkup(recipe.attribution);
+      notice("Recipe imported. Review it before saving.");
+    } catch (error) {
+      if (state.foodRepo === repo && form.isConnected) throw error;
+    } finally {
+      form.inert = false;
+    }
   } else if (action?.startsWith("task-")) {
     const kind = action.slice(5);
     const body = kind === "complete" ? { status: "completed" } : kind === "reopen" ? { status: "needsAction", completed: null } : null;

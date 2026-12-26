@@ -2,8 +2,8 @@
 
 Jarvis is a browser-only dashboard designed for GitHub Pages. It connects to
 Google Tasks and the primary Google Calendar, and stores recipes, weekly meals,
-and shopping items in each user's private Google Drive app-data folder. Recipe
-details are entered manually; recipe links are not imported.
+and shopping items in each user's private Google Drive app-data folder. Recipes
+can be entered manually or imported from supported links.
 
 ## 1. Publish the app
 
@@ -74,6 +74,19 @@ Adding or replacing a meal copies its ingredient lines to the shopping list.
 Saving an unchanged slot does not add them again. Ingredients are not combined,
 and deleting a meal or recipe does not remove shopping items. Deleting a recipe
 removes it from meal slots.
+
+### Import recipes
+
+In **Add recipe**, paste an individual link from the
+[Open Recipe Corpus cookbook](https://cookbook.airon.app/) and select **Try
+importing link**. Review the fields before saving. Imports use the corpus API;
+some cookbook recipes may not be available there. Unsupported links and failed
+imports leave the form available for manual entry. Importing replaces the
+current recipe fields after confirmation and preserves the source and licence
+attribution with the saved recipe. Corpus recipes are CC BY-SA 4.0; retain their
+attribution and meet the share-alike terms when redistributing adaptations.
+Requests go directly from your browser to the corpus API, which receives your IP
+address. Other linked recipe websites are suggestions for manual entry only.
 
 ## Legacy local prototype
 

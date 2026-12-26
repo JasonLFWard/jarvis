@@ -32,7 +32,8 @@ export function validateFood(data) {
     if (!recipe || !text(recipe.id, 100, true) || ids.has(recipe.id) ||
         !text(recipe.name, 200, true) || !text(recipe.ingredients, 20000) ||
         !text(recipe.instructions, 20000) || !text(recipe.sourceUrl, 2048) ||
-        !validUrl(recipe.sourceUrl)) {
+        !validUrl(recipe.sourceUrl) ||
+        (recipe.attribution !== undefined && !validAttribution(recipe.attribution))) {
       throw new Error("Food data contains an invalid recipe; nothing was changed.");
     }
     ids.add(recipe.id);
@@ -56,6 +57,13 @@ export function validateFood(data) {
     ids.add(item.id);
   }
   return data;
+}
+
+function validAttribution(value) {
+  return value && text(value.credit, 2000, true) && text(value.changes, 2000, true) &&
+    value.license === "CC-BY-SA-4.0" && typeof value.machineTranslated === "boolean" &&
+    [value.url, value.revisionUrl, value.historyUrl, value.licenseUrl]
+      .every((url) => text(url, 2048, true) && validUrl(url));
 }
 
 function unchanged(actual, expected) {
