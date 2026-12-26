@@ -112,6 +112,20 @@ export function applyFoodChange(original, change) {
       }
       break;
     }
+    case "meal-day": {
+      if (!Array.isArray(change.meals) || change.meals.length !== SLOTS.size ||
+          change.meals.some((meal) => !meal || !SLOTS.has(meal.slot)) ||
+          new Set(change.meals.map((meal) => meal.slot)).size !== SLOTS.size) {
+        throw new Error("Invalid daily meal plan.");
+      }
+      let updated = data;
+      for (const meal of change.meals) {
+        updated = applyFoodChange(updated, {
+          type: "meal", day: change.day, slot: meal.slot, recipeId: meal.recipeId, expected: meal.expected,
+        });
+      }
+      return updated;
+    }
     case "shopping-add":
       data.shopping.push(change.item);
       break;

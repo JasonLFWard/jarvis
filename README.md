@@ -35,7 +35,10 @@ server after publication.
    permissions.
 
 The client ID is public; do not upload a client secret. Google access tokens
-are held in memory; reconnect after a page reload or expiration. Sign out clears
+are stored in the current tab's session storage so a refresh can restore the
+session until the token expires. Scripts and extensions with access to the page
+may access the token; use a trusted browser and sign out on shared devices.
+Reconnect after expiration. Sign out clears the stored token and
 Jarvis's displayed data but does not sign you out of Google or revoke the app's
 permissions. Public use may require Google OAuth verification. The app can
 create, edit, complete, reopen, and delete tasks, and create, edit, and delete
@@ -43,7 +46,9 @@ primary-calendar events.
 
 Task deletion is immediate. Deleting a task assigned from Docs or Chat may also
 delete its original. Recurring event changes affect the displayed occurrence
-only. Timed event inputs need seconds and a UTC offset, such as
+only. Calendar occurrences are labeled as recurring or not. The Google Tasks
+REST API does not expose a task's recurrence, so the app cannot determine
+whether a task repeats; check Google Tasks for that information. Timed event inputs need seconds and a UTC offset, such as
 `2026-12-25T10:00:00-05:00`; all-day end dates are exclusive. The next-task
 suggestion uses task dates and list order, not availability or priorities.
 
@@ -70,7 +75,8 @@ Drive starts empty. The old GitHub token is removed from this tab's session
 storage when the updated app opens. Revoke any token you no longer need in
 GitHub settings.
 
-Adding or replacing a meal copies its ingredient lines to the shopping list.
+Save all three meal selections for a day together with **Save day**. Adding or
+replacing a meal copies its ingredient lines to the shopping list.
 Saving an unchanged slot does not add them again. Ingredients are not combined,
 and deleting a meal or recipe does not remove shopping items. Deleting a recipe
 removes it from meal slots.

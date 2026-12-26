@@ -68,6 +68,23 @@ test("meal scheduling copies ingredients once and removing a meal preserves them
   assert.deepEqual(data.meals, []);
 });
 
+test("saving a day updates all slots atomically and copies only new ingredients", () => {
+  const data = applyFoodChange(empty(), { type: "recipe-add", recipe });
+  const change = { type: "meal-day", day: "2027-01-05", meals: [
+    { slot: "Breakfast", recipeId: recipe.id, expected: null },
+    { slot: "Lunch", recipeId: recipe.id, expected: null },
+    { slot: "Dinner", recipeId: null, expected: null },
+  ] };
+  const saved = applyFoodChange(data, change);
+  assert.equal(saved.meals.length, 2);
+  assert.equal(saved.shopping.length, 4);
+  const again = applyFoodChange(saved, { ...change, meals: change.meals.map((meal) => ({ ...meal, expected: meal.recipeId })) });
+  assert.equal(again.shopping.length, 4);
+  assert.throws(() => applyFoodChange(saved, change), /changed on another device/);
+  assert.equal(data.meals.length, 0);
+  assert.throws(() => applyFoodChange(data, { ...change, meals: [change.meals[0], change.meals[0], change.meals[2]] }), /Invalid daily meal plan/);
+});
+
 test("conflicting changes and recipe deletion with newly scheduled meals do not overwrite data", () => {
   const initial = applyFoodChange(empty(), { type: "recipe-add", recipe });
   const scheduled = applyFoodChange(initial, { type: "meal", day: "2027-01-05", slot: "Lunch", recipeId: recipe.id, expected: null });
@@ -177,6 +194,30 @@ test("Drive sync creates and updates separate data for each Google client", asyn
   assert.equal((await repo.read()).data.shopping[0].name, "Milk");
   assert.deepEqual((await new DriveFoodRepository(second.client).read()).data, empty());
   assert.match(first.calls.find((call) => call.options.method === "POST").options.body, /"parents":\["appDataFolder"\]/);
+});
+
+test("Drive uploads keep their content type through the Google client", async () => {
+  let saved = null;
+  const client = new GoogleClient("token", 60, async (url, options) => {
+    if (url.includes("uploadType=multipart")) {
+      assert.match(options.headers["Content-Type"], /^multipart\/related; boundary=/);
+      assert.equal(options.headers.Authorization, "Bearer token");
+      saved = JSON.parse(options.body.split("\r\n\r\n")[2].split("\r\n--")[0]);
+      return Response.json({ id: "food-file", version: "1" });
+    }
+    if (url.includes("uploadType=media")) {
+      assert.equal(options.headers["Content-Type"], "application/json");
+      saved = JSON.parse(options.body);
+      return Response.json({ id: "food-file", version: "2" });
+    }
+    if (url.includes("alt=media")) return Response.json(saved);
+    return Response.json({ files: saved ? [{ id: "food-file", version: "1" }] : [] });
+  });
+  const repo = new DriveFoodRepository(client);
+  await repo.change({ type: "recipe-add", recipe });
+  await repo.change({ type: "shopping-add", item: { id: "item", name: "Milk", source: "", checked: false } });
+  assert.equal(saved.recipes[0].name, "Soup");
+  assert.equal(saved.shopping[0].name, "Milk");
 });
 
 test("Drive sync refuses duplicate files and stale item edits", async () => {

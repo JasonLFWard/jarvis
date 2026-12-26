@@ -121,7 +121,7 @@ export class GoogleClient {
     if (Date.now() >= this.expiresAt) throw new GoogleAuthorizationError("Google authorization expired. Connect Google again.", this);
     const response = await this.fetcher(url, {
       ...options,
-      headers: { Authorization: `Bearer ${this.token}`, ...(options.body ? { "Content-Type": "application/json" } : {}) },
+      headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers, Authorization: `Bearer ${this.token}` },
       signal: AbortSignal.timeout(20000),
     });
     if (response.status === 401) throw new GoogleAuthorizationError("Google authorization expired or was revoked. Connect Google again.", this);
