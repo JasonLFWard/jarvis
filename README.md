@@ -125,8 +125,9 @@ beside the calendar move to the previous or next displayed period. Right-click a
 day (or use its **Add event** control) to create a timed or all-day event.
 **Customize homepage** lets you move sections by dragging their titles or using
 the move buttons. Drag a section's edges or corners to resize it; widths snap
-to the grid, and shorter sections scroll. The bottom-right resize handle also
-supports arrow keys, and width and height controls remain available. On narrow
+to the grid, and shorter sections scroll. Moving sections reflows their grid
+positions. The bottom-right resize handle also supports arrow keys, and width
+and height controls remain available. On narrow
 screens, sections fill the available width. The layout is saved for that Google
 account in this browser, not synced between devices. The theme defaults to dark;
 use **Light mode** or **Dark mode** to change it for this browser and origin.

@@ -3,9 +3,19 @@ import assert from "node:assert/strict";
 import { DriveFoodRepository, FoodRepository, applyFoodChange, validateFood } from "../src/food.js";
 import { GoogleAuthorizationError, GoogleClient, addDays, calendarWindow, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, parseDate, suggestTask } from "../src/google.js";
 import { importRecipe } from "../src/recipe-import.js";
+import { resizeColumns } from "../src/layout.js";
 
 const empty = () => ({ version: 1, recipes: [], meals: [], shopping: [] });
 const recipe = { id: "recipe-1", name: "Soup", ingredients: "Carrots\nOnion", instructions: "Cook", sourceUrl: "https://example.com" };
+
+test("horizontal resize keeps the opposite edge fixed and stays inside the grid", () => {
+  assert.deepEqual(resizeColumns(4, 6, 2, "w"), { start: 6, width: 4 });
+  assert.deepEqual(resizeColumns(4, 6, -8, "w"), { start: 1, width: 9 });
+  assert.deepEqual(resizeColumns(4, 6, 10, "w"), { start: 8, width: 2 });
+  assert.deepEqual(resizeColumns(4, 6, 2, "e"), { start: 4, width: 8 });
+  assert.deepEqual(resizeColumns(4, 6, -10, "e"), { start: 4, width: 2 });
+  assert.deepEqual(resizeColumns(4, 6, 10, "e"), { start: 4, width: 9 });
+});
 
 test("native event date-time inputs preserve unchanged instants and validate local edits", () => {
   const original = "2026-12-25T13:45:12.123456+05:30";

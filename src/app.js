@@ -1,6 +1,7 @@
 import { DriveFoodRepository, applyFoodChange, validateFood, validUrl } from "./food.js";
 import { CLIENT_ID, GoogleAuthorizationError, GoogleClient, SCOPES, addDays, calendarWindow, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, monday, parseDate, suggestTask } from "./google.js";
 import { importRecipe } from "./recipe-import.js";
+import { resizeColumns } from "./layout.js";
 
 const $ = (selector) => document.querySelector(selector);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -596,6 +597,7 @@ async function handleAction(button) {
     const section = button.closest("section");
     const sibling = action === "layout-up" ? section.previousElementSibling : section.nextElementSibling;
     if (sibling) {
+      clearLayoutPlacements();
       if (action === "layout-up") sibling.before(section);
       else sibling.after(section);
       saveLayout();
@@ -633,6 +635,30 @@ async function handleAction(button) {
 
 const defaultWidths = { focus: 6, schedule: 6, tasks: 4, calendar: 8, food: 12 };
 
+function clearSectionPlacement(section) {
+  delete section.dataset.column;
+  delete section.dataset.row;
+  section.style.removeProperty("--section-column");
+  section.style.removeProperty("--section-row");
+}
+
+function clearLayoutPlacements() {
+  for (const section of $("#homepage-grid").children) clearSectionPlacement(section);
+}
+
+function placeSection(section, column, row, width) {
+  for (const other of $("#homepage-grid").children) {
+    if (other === section || Number(other.dataset.row) !== row) continue;
+    const otherColumn = Number(other.dataset.column);
+    const otherWidth = Number(other.dataset.width || defaultWidths[other.id]);
+    if (column < otherColumn + otherWidth && otherColumn < column + width) clearSectionPlacement(other);
+  }
+  section.dataset.column = column;
+  section.dataset.row = row;
+  section.style.setProperty("--section-column", column);
+  section.style.setProperty("--section-row", row);
+}
+
 function saveLayout() {
   if (!state.layoutKey) throw new Error("Homepage preferences are not ready to save.");
   const sections = [...$("#homepage-grid").children];
@@ -641,6 +667,7 @@ function saveLayout() {
     width: Number(section.dataset.width || defaultWidths[section.id]),
     height: Number(section.dataset.height || 0),
     ...(section.dataset.heightMode === "fixed" ? { heightMode: "fixed" } : {}),
+    ...(section.dataset.column ? { column: Number(section.dataset.column), row: Number(section.dataset.row) } : {}),
   }));
   localStorage.setItem(state.layoutKey, JSON.stringify(layout));
 }
@@ -654,6 +681,7 @@ function restoreLayout() {
       delete section.dataset.width;
       delete section.dataset.height;
       delete section.dataset.heightMode;
+      clearSectionPlacement(section);
       section.style.removeProperty("--section-width");
       section.style.removeProperty("--section-height");
       grid.append(section);
@@ -667,7 +695,13 @@ function restoreLayout() {
       layout.some((item) => !Object.hasOwn(defaultWidths, item?.id) ||
         !Number.isInteger(item.width) || item.width < 2 || item.width > 12 ||
         !Number.isInteger(item.height) || item.height < 0 || item.height > 10000 ||
-        (item.heightMode !== undefined && (item.heightMode !== "fixed" || item.height < 160)))) {
+        ((item.column !== undefined || item.row !== undefined) &&
+          (!Number.isInteger(item.column) || item.column < 1 || item.column + item.width > 13 ||
+           !Number.isInteger(item.row) || item.row < 1 || item.row > Object.keys(defaultWidths).length)) ||
+        (item.heightMode !== undefined && (item.heightMode !== "fixed" || item.height < 160))) ||
+      layout.some((item, index) => item.column !== undefined && layout.slice(index + 1).some((other) =>
+        other.column !== undefined && other.row === item.row &&
+        item.column < other.column + other.width && other.column < item.column + item.width))) {
     throw new Error("Saved homepage layout is invalid. Clear this browser's site data to reset it.");
   }
   for (const item of layout) {
@@ -678,6 +712,12 @@ function restoreLayout() {
     else delete section.dataset.heightMode;
     section.style.setProperty("--section-width", item.width);
     section.style.setProperty("--section-height", `${item.height}px`);
+    if (item.column !== undefined) {
+      section.dataset.column = item.column;
+      section.dataset.row = item.row;
+      section.style.setProperty("--section-column", item.column);
+      section.style.setProperty("--section-row", item.row);
+    } else clearSectionPlacement(section);
     grid.append(section);
   }
   updateLayoutControls();
@@ -791,6 +831,10 @@ $("#homepage-grid").addEventListener("change", (event) => {
   const section = select.closest("section");
   const property = select.dataset.layout;
   section.dataset[property] = select.value;
+  if (property === "width" && section.dataset.column) {
+    const width = Number(select.value);
+    placeSection(section, Math.min(Number(section.dataset.column), 13 - width), Number(section.dataset.row), width);
+  }
   if (property === "height") delete section.dataset.heightMode;
   section.style.setProperty(`--section-${property}`, property === "height" ? `${select.value}px` : select.value);
   try { saveLayout(); } catch (error) { fail(error, select); }
@@ -803,9 +847,28 @@ $("#homepage-grid").addEventListener("pointerdown", (event) => {
   if (!handle || !state.customizing || event.button !== 0) return;
   const section = handle.closest("section");
   const rect = section.getBoundingClientRect();
+  const grid = $("#homepage-grid");
+  const gridRect = grid.getBoundingClientRect();
+  const gridStyle = getComputedStyle(grid);
+  const gap = parseFloat(gridStyle.columnGap);
+  const columnSize = (gridRect.width + gap) / 12;
+  const column = Math.round((rect.left - gridRect.left) / columnSize) + 1;
+  const width = Math.round((rect.width + gap) / columnSize);
+  let row = 1;
+  let rowTop = gridRect.top;
+  let distance = Math.abs(rect.top - rowTop);
+  gridStyle.gridTemplateRows.split(" ").forEach((size, index) => {
+    const nextTop = rowTop + parseFloat(size) + parseFloat(gridStyle.rowGap);
+    if (Math.abs(rect.top - nextTop) < distance) {
+      row = index + 2;
+      distance = Math.abs(rect.top - nextTop);
+    }
+    rowTop = nextTop;
+  });
   resizing = {
     handle, section, direction: handle.dataset.resize, x: event.clientX, y: event.clientY,
-    width: rect.width, height: rect.height,
+    column, width, row, columnSize, height: rect.height,
+    placements: [...grid.children].map((item) => ({ item, column: item.dataset.column, row: item.dataset.row })),
     previous: {
       width: section.dataset.width, height: section.dataset.height, heightMode: section.dataset.heightMode,
       widthStyle: section.style.getPropertyValue("--section-width"), heightStyle: section.style.getPropertyValue("--section-height"),
@@ -822,13 +885,13 @@ $("#homepage-grid").addEventListener("pointermove", (event) => {
   const dy = event.clientY - resizing.y;
   if (Math.abs(dx) < 2 && Math.abs(dy) < 2 && !resizing.changed) return;
   if ((direction.includes("e") || direction.includes("w")) && !matchMedia("(max-width: 650px)").matches) {
-    const grid = $("#homepage-grid");
-    const gap = parseFloat(getComputedStyle(grid).columnGap);
-    const column = (grid.getBoundingClientRect().width + gap) / 12;
-    const pixels = resizing.width + (direction.includes("e") ? dx : -dx);
-    const width = Math.max(2, Math.min(12, Math.round((pixels + gap) / column)));
-    section.dataset.width = width;
-    section.style.setProperty("--section-width", width);
+    const delta = Math.round(dx / resizing.columnSize);
+    if (delta !== 0 || section.dataset.column) {
+      const result = resizeColumns(resizing.column, resizing.width, delta, direction.includes("w") ? "w" : "e");
+      section.dataset.width = result.width;
+      section.style.setProperty("--section-width", result.width);
+      placeSection(section, result.start, resizing.row, result.width);
+    }
   }
   if (direction.includes("s") || direction.includes("n")) {
     const pixels = resizing.height + (direction.includes("s") ? dy : -dy);
@@ -841,9 +904,18 @@ $("#homepage-grid").addEventListener("pointermove", (event) => {
 });
 function finishResize(event, cancelled) {
   if (!resizing || !resizing.handle.hasPointerCapture(event.pointerId)) return;
-  const { section, previous, changed } = resizing;
+  const { section, previous, placements, changed } = resizing;
   resizing = null;
   if (cancelled) {
+    for (const placement of placements) {
+      if (placement.column === undefined) clearSectionPlacement(placement.item);
+      else {
+        placement.item.dataset.column = placement.column;
+        placement.item.dataset.row = placement.row;
+        placement.item.style.setProperty("--section-column", placement.column);
+        placement.item.style.setProperty("--section-row", placement.row);
+      }
+    }
     for (const key of ["width", "height", "heightMode"]) {
       if (previous[key] === undefined) delete section.dataset[key];
       else section.dataset[key] = previous[key];
@@ -866,6 +938,9 @@ $("#homepage-grid").addEventListener("keydown", (event) => {
   const section = handle.closest("section");
   if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
     const width = Math.max(2, Math.min(12, Number(section.dataset.width || defaultWidths[section.id]) + (event.key === "ArrowRight" ? 1 : -1)));
+    if (section.dataset.column) {
+      placeSection(section, Math.min(Number(section.dataset.column), 13 - width), Number(section.dataset.row), width);
+    }
     section.dataset.width = width;
     section.style.setProperty("--section-width", width);
   } else {
@@ -892,6 +967,7 @@ $("#homepage-grid").addEventListener("drop", (event) => {
   const target = event.target.closest("#homepage-grid > section");
   if (!draggedSection || !target || target === draggedSection) return;
   event.preventDefault();
+  clearLayoutPlacements();
   target.before(draggedSection);
   try { saveLayout(); } catch (error) { fail(error, draggedSection); }
 });
