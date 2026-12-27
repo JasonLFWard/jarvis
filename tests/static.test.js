@@ -230,6 +230,30 @@ test("Drive sync refuses duplicate files and stale item edits", async () => {
   assert.equal(drive.calls.filter((call) => call.options.method === "PATCH").length, 0);
 });
 
+test("Drive batches a local snapshot into one upload and recognizes a previously completed upload", async () => {
+  const drive = driveMock();
+  const repo = new DriveFoodRepository(drive.client);
+  const base = empty();
+  const withRecipe = applyFoodChange(base, { type: "recipe-add", recipe });
+  const final = applyFoodChange(withRecipe, { type: "shopping-add", item: { id: "milk", name: "Milk", source: "", checked: false } });
+  await repo.syncSnapshot(base, final);
+  assert.equal(drive.calls.filter((call) => call.options.method === "POST" || call.options.method === "PATCH").length, 1);
+  await repo.syncSnapshot(base, final);
+  assert.equal(drive.calls.filter((call) => call.options.method === "POST" || call.options.method === "PATCH").length, 1);
+  assert.deepEqual((await repo.read()).data, final);
+});
+
+test("Drive rejects a conflicting remote snapshot without overwriting it", async () => {
+  const drive = driveMock();
+  const repo = new DriveFoodRepository(drive.client);
+  const base = empty();
+  const local = applyFoodChange(base, { type: "recipe-add", recipe });
+  await repo.change({ type: "shopping-add", item: { id: "remote", name: "Bread", source: "", checked: false } });
+  await assert.rejects(repo.syncSnapshot(base, local), /Pending local changes were retained/);
+  assert.deepEqual((await repo.read()).data.shopping.map((item) => item.name), ["Bread"]);
+  assert.equal(drive.calls.filter((call) => call.options.method === "POST" || call.options.method === "PATCH").length, 1);
+});
+
 test("expired and revoked Google authorizations identify their client", async () => {
   const expired = new GoogleClient("token", 0);
   await assert.rejects(expired.request("https://example.com"), (error) => error instanceof GoogleAuthorizationError && error.client === expired);

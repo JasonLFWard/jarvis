@@ -1,4 +1,4 @@
-import { DriveFoodRepository, validUrl } from "./food.js";
+import { DriveFoodRepository, applyFoodChange, validateFood, validUrl } from "./food.js";
 import { CLIENT_ID, GoogleAuthorizationError, GoogleClient, SCOPES, addDays, calendarWindow, eventTimes, groupEvents, localDate, monday, parseDate, suggestTask } from "./google.js";
 import { importRecipe } from "./recipe-import.js";
 
@@ -14,6 +14,7 @@ const SESSION_KEY = "jarvis-google-session";
 const state = {
   google: null, foodRepo: null, food: null, sha: null, foodBusy: false, foodDirty: false, expiryTimer: null,
   lists: [], events: [], todayEvents: [], view: "week", selected: today(), week: monday(today()), choice: null, foodFeedback: null,
+  foodKey: null, layoutKey: null, pendingFood: null, editingDays: new Set(), customizing: false,
 };
 
 function notice(message, error = false) {
@@ -23,12 +24,42 @@ function notice(message, error = false) {
   element.hidden = !message;
 }
 
-function fail(error) {
+function localStatus(target, message) {
+  let element = target.querySelector(":scope > .local-notice");
+  if (!element) {
+    element = document.createElement("div");
+    element.className = "local-notice";
+    element.setAttribute("role", "status");
+    target.append(element);
+  }
+  element.classList.remove("error");
+  element.setAttribute("role", "status");
+  element.textContent = message;
+}
+
+function fail(error, target = null) {
   if (error instanceof GoogleAuthorizationError) {
     if (error.client !== state.google) return;
     disconnectGoogle();
+    target = null;
   }
-  notice(error instanceof Error ? error.message : String(error), true);
+  const message = error instanceof Error ? error.message : String(error);
+  if (target?.closest("[hidden]")) target = state.google ? $("#food") : $("#google-connect");
+  if (target?.isConnected) {
+    const container = target.closest("form, li, .food-status, .toolbar, section") || target;
+    let element = container.querySelector(":scope > .local-notice");
+    if (!element) {
+      element = document.createElement("div");
+      element.className = "local-notice";
+      element.setAttribute("role", "alert");
+      container.append(element);
+    }
+    element.classList.add("error");
+    element.setAttribute("role", "alert");
+    element.textContent = message;
+    return;
+  }
+  notice(message, true);
 }
 
 function disconnectGoogle() {
@@ -36,6 +67,8 @@ function disconnectGoogle() {
   sessionStorage.removeItem(SESSION_KEY);
   state.google = null; state.foodRepo = null; state.food = null; state.sha = null;
   state.foodDirty = false; state.foodBusy = false; state.choice = null;
+  state.foodKey = null; state.pendingFood = null; state.editingDays.clear();
+  state.layoutKey = null;
   state.foodFeedback = null;
   state.lists = []; state.events = []; state.todayEvents = [];
   $("#suggestion").textContent = "Connect Google to see tasks.";
@@ -63,8 +96,29 @@ async function connectGoogle(token, expiresAt) {
   }, remaining);
   $("#login").hidden = true;
   $("#dashboard").hidden = false;
-  notice("Google connected.");
-  await Promise.all([loadGoogle(), loadFood()]);
+  notice("");
+  const client = state.google;
+  await Promise.all([loadGoogle(), initializeFood(client)]);
+}
+
+async function initializeFood(client) {
+  const about = await client.request("https://www.googleapis.com/drive/v3/about?fields=user(permissionId)");
+  if (state.google !== client) return;
+  if (!about.user?.permissionId) throw new Error("Google Drive did not identify this account; food sync is unavailable.");
+  state.foodKey = `jarvis-food-pending-${about.user.permissionId}`;
+  state.layoutKey = `jarvis-layout-${about.user.permissionId}`;
+  restoreLayout();
+  const stored = localStorage.getItem(state.foodKey);
+  if (stored) {
+    const pending = JSON.parse(stored);
+    validateFood(pending.base);
+    validateFood(pending.data);
+    state.pendingFood = pending;
+    state.food = pending.data;
+    renderFood();
+    $("#food-status").textContent = "Local changes await Google Drive sync.";
+  }
+  if (!state.pendingFood) await loadFood();
 }
 
 function formValues(form) {
@@ -94,9 +148,8 @@ function renderOverview() {
 function taskMarkup(list, task) {
   const complete = task.status === "completed";
   const ids = `data-list="${attr(list.id)}" data-id="${attr(task.id)}"`;
-  return `<li><strong>${esc(task.title || "Untitled task")}</strong>
+  return `<li><label class="task-select"><input type="checkbox" data-task-select ${ids} aria-label="Select ${attr(task.title || "Untitled task")}"><strong>${esc(task.title || "Untitled task")}</strong></label>
     ${complete ? '<span class="small"> · Completed</span>' : ""}
-    <br><span class="muted small">Recurrence unavailable from Google Tasks</span>
     ${task.due ? `<br><span class="muted small">Scheduled · ${esc(task.due.slice(0, 10))}</span>` : ""}
     ${task.assignmentInfo ? '<br><span class="muted small">Assigned task: deleting it can also delete the original in Docs or Chat.</span>' : ""}
     <div class="task-actions"><button data-action="${complete ? "task-reopen" : "task-complete"}" ${ids}>${complete ? "Reopen" : "Complete"}</button>
@@ -108,7 +161,9 @@ function taskMarkup(list, task) {
 }
 
 function renderTasks() {
-  $("#task-content").innerHTML = `<p class="muted small">Delete is immediate. Deleting an assigned task can also delete its original in Docs or Chat.</p>
+  $("#task-content").innerHTML = `<p class="section-intro">Select tasks to update several at once.</p>
+    <div class="toolbar bulk-actions"><span class="selection-count small" aria-live="polite">0 selected</span><button data-action="tasks-complete-selected" disabled>Complete selected</button><button class="danger" data-action="tasks-delete-selected" disabled>Delete selected</button></div>
+    <details class="task-help"><summary>About task details and deletion</summary><p class="muted small">Google Tasks does not provide recurrence details. Deletion is immediate; deleting an assigned task can also delete its original in Docs or Chat.</p></details>
     <div class="task-scroll" role="region" aria-label="Task lists" tabindex="0">${state.lists.map((list) => {
       const open = list.tasks.filter((task) => task.status !== "completed");
       const done = list.tasks.filter((task) => task.status === "completed");
@@ -118,13 +173,29 @@ function renderTasks() {
         <label>Scheduled date (optional) <input name="due" type="date"></label><button>Add task</button></form></details>
         ${open.length ? `<ul class="task-list">${open.map((task) => taskMarkup(list, task)).join("")}</ul>` : '<p class="muted">No open tasks in this list.</p>'}
         ${done.length ? `<details><summary>Completed tasks (${done.length})</summary><ul class="task-list">${done.map((task) => taskMarkup(list, task)).join("")}</ul></details>` : ""}</div>`;
-    }).join("") || '<p class="muted">No task lists found.</p>'}</div>`;
+    }).join("") || '<p class="muted">No task lists yet. Create a list in Google Tasks to add tasks here.</p>'}</div>`;
 }
 
-function eventForm(action, event = null, allDay = false) {
+function updateTaskSelection() {
+  const count = $("#task-content").querySelectorAll("[data-task-select]:checked").length;
+  $("#task-content .selection-count").textContent = `${count} selected`;
+  for (const button of $("#task-content").querySelectorAll('[data-action="tasks-complete-selected"], [data-action="tasks-delete-selected"]')) {
+    button.disabled = count === 0;
+  }
+}
+
+function timedInput(day, hour) {
+  const date = parseDate(day);
+  date.setHours(hour, 0, 0, 0);
+  const minutes = -date.getTimezoneOffset();
+  const offset = `${minutes < 0 ? "-" : "+"}${String(Math.floor(Math.abs(minutes) / 60)).padStart(2, "0")}:${String(Math.abs(minutes) % 60).padStart(2, "0")}`;
+  return `${localDate(date)}T${String(date.getHours()).padStart(2, "0")}:00:00${offset}`;
+}
+
+function eventForm(action, event = null, allDay = false, day = "") {
   const isAllDay = event ? Boolean(event.start.date) : allDay;
-  const start = event ? (event.start.date || event.start.dateTime) : "";
-  const end = event ? (event.end.date || event.end.dateTime) : "";
+  const start = event ? (event.start.date || event.start.dateTime) : day ? (isAllDay ? day : timedInput(day, 9)) : "";
+  const end = event ? (event.end.date || event.end.dateTime) : day ? (isAllDay ? localDate(addDays(parseDate(day), 1)) : timedInput(day, 10)) : "";
   const timeType = isAllDay ? 'type="date"' : 'placeholder="2026-12-25T10:00:00-05:00"';
   return `<form data-form="event-${action}" data-id="${attr(event?.id || "")}" data-all-day="${isAllDay}">
     <label>Title <input name="title" value="${attr(event?.summary || "")}" required></label>
@@ -136,22 +207,29 @@ function eventForm(action, event = null, allDay = false) {
 function renderCalendar() {
   const window = calendarWindow(state.view, state.selected);
   const grouped = groupEvents(state.events, window.start, window.end);
+  const rangeDate = (date) => date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  const period = state.view === "month" ? state.selected.toLocaleDateString(undefined, { month: "long", year: "numeric" }) :
+    state.view === "day" ? rangeDate(window.start) : `${rangeDate(window.start)} – ${rangeDate(addDays(window.end, -1))}`;
   const days = Object.entries(grouped).map(([key, events]) => {
     const date = parseDate(key);
-    return `<div class="calendar-day${key === localDate(today()) ? " today" : ""}${state.view === "month" && date.getMonth() !== state.selected.getMonth() ? " outside" : ""}">
-      <strong>${esc(displayDate(date))}</strong><ul>${events.map((event) => `<li>${esc(event.summary || "Untitled event")}
+    return `<div data-calendar-day="${key}" class="calendar-day${key === localDate(today()) ? " today" : ""}${state.view === "month" && date.getMonth() !== state.selected.getMonth() ? " outside" : ""}">
+      <strong>${esc(displayDate(date))}</strong><details class="day-add"><summary>Add event</summary>
+      <details open><summary>All-day event</summary>${eventForm("create", null, true, key)}</details>
+      <details><summary>Timed event</summary>${eventForm("create", null, false, key)}</details></details><ul>${events.map((event) => `<li>${esc(event.summary || "Untitled event")}
         <small>${esc(eventDisplay(event))}</small><small>${event.recurringEventId ? "Recurring event: changes apply to this occurrence only." : "Not recurring"}</small>
         <details><summary>Edit or delete event</summary>${eventForm("edit", event)}
         <button class="danger" data-action="event-delete" data-id="${attr(event.id)}">Delete event</button></details></li>`).join("")}</ul></div>`;
   }).join("");
-  $("#calendar-content").innerHTML = `<div class="toolbar"><strong>${esc(state.selected.toLocaleDateString(undefined, { month: "long", year: "numeric" }))}</strong>
-    ${["day", "week", "month"].map((view) => `<button data-action="calendar-view" data-view="${view}" ${state.view === view ? 'aria-current="page"' : ""}>${view[0].toUpperCase() + view.slice(1)}</button>`).join("")}</div>
-    <div class="toolbar"><button data-action="calendar-previous">Previous</button><button data-action="calendar-today">Today</button><button data-action="calendar-next">Next</button>
-    <form data-form="calendar-date"><label>Go to date <input name="date" type="date" value="${localDate(state.selected)}" required></label><button>Go</button></form></div>
-    <div class="toolbar"><details><summary>Add timed event</summary>${eventForm("create")}</details>
-    <details><summary>Add all-day event</summary>${eventForm("create", null, true)}</details></div>
-    <p class="muted small">Primary Google Calendar · Local time. Scroll sideways to see more days.</p>
-    <div class="calendar-scroll" role="region" aria-label="Calendar days" tabindex="0"><div class="calendar-grid view-${state.view}">${days}</div></div>`;
+  $("#calendar-content").innerHTML = `<div class="calendar-header"><strong class="calendar-period">${esc(period)}</strong>
+    <div class="toolbar view-switch" aria-label="Calendar views">${["day", "week", "month"].map((view) => `<button data-action="calendar-view" data-view="${view}" ${state.view === view ? 'aria-current="page"' : ""}>${view[0].toUpperCase() + view.slice(1)}</button>`).join("")}</div></div>
+    <div class="calendar-tools"><button data-action="calendar-today">Today</button>
+    <form class="calendar-date" data-form="calendar-date"><label>Go to date <input name="date" type="date" value="${localDate(state.selected)}" required></label><button>Go</button></form>
+    <details class="calendar-create"><summary>Add an event</summary><details><summary>Timed event</summary>${eventForm("create")}</details>
+    <details><summary>All-day event</summary>${eventForm("create", null, true)}</details></details></div>
+    <p class="muted small calendar-hint">Local time · Use Add event on a day or right-click it. Scroll sideways for more days.</p>
+    <div class="calendar-navigation"><button class="calendar-arrow" data-action="calendar-previous" aria-label="Previous ${state.view}">←</button>
+    <div class="calendar-scroll" role="region" aria-label="Calendar days" tabindex="0"><div class="calendar-grid view-${state.view}">${days}</div></div>
+    <button class="calendar-arrow" data-action="calendar-next" aria-label="Next ${state.view}">→</button></div>`;
 }
 
 async function loadGoogle() {
@@ -215,28 +293,31 @@ function renderFood() {
   const mealDays = Array.from({ length: 7 }, (_, index) => {
     const day = addDays(state.week, index);
     const key = localDate(day);
+    const saved = meals.some((meal) => meal.day === key);
+    const locked = saved && !state.editingDays.has(key);
     return `<form class="meal-day" data-form="meal-day" data-day="${key}"><strong>${esc(displayDate(day))}</strong>${["Breakfast", "Lunch", "Dinner"].map((slot) => {
       const current = meals.find((meal) => meal.day === key && meal.slot === slot)?.recipeId;
       return `<label>${slot}
-        <select name="${slot}" aria-label="${slot} for ${attr(displayDate(day))}"><option value="">No meal</option>
+        <select name="${slot}" aria-label="${slot} for ${attr(displayDate(day))}" ${locked ? "disabled" : ""}><option value="">No meal</option>
         ${orderedRecipes.map((recipe) => `<option value="${attr(recipe.id)}"${current === recipe.id ? " selected" : ""}>${esc(recipe.name)}</option>`).join("")}</select></label>
         `;
-    }).join("")}<button>Save day</button></form>`;
+    }).join("")}${locked ? `<button type="button" data-action="meal-reset" aria-label="Reset to edit meals for ${attr(displayDate(day))}" title="Edit saved meals">Reset</button>` : "<button>Save day</button>"}</form>`;
   }).join("");
-  $("#food-content").innerHTML = `<p class="muted small">Food data syncs privately to your Google Drive. Avoid saving on two devices at the same time. Ingredients remain on the shopping list until removed; duplicates are not combined.</p>
+  $("#food-content").innerHTML = `<p class="section-intro">Plan meals, keep favorite recipes and make your shopping list.</p>
+    <details class="food-help"><summary>How food planning and sync work</summary><p class="muted small">Food data syncs privately to your Google Drive. Avoid saving on two devices at the same time. Ingredients remain on the shopping list until removed; duplicates are not combined.</p></details>
     <div class="food-columns"><div class="food-panel"><h3>Recipes</h3>
     <details><summary>Add recipe</summary><form data-form="recipe-add">${recipeFields({}, true)}<button>Save recipe</button></form></details>
     <p class="small" data-food-feedback="recipe-add" role="status">${state.foodFeedback?.type === "recipe-add" ? esc(state.foodFeedback.message) : ""}</p>
     <button data-action="recipe-random" ${recipes.length ? "" : "disabled"}>Choose a random recipe</button>
     ${choice ? `<p>Random choice: <a href="#recipe-${attr(choice.id)}">${esc(choice.name)}</a></p>` : ""}
     <div class="food-scroll" role="region" aria-label="Saved recipes" tabindex="0">${recipeList || '<p class="muted">No saved recipes.</p>'}</div>
-    <h3>Recipe websites</h3>
+    <details class="recipe-sites"><summary>Find recipes online</summary>
     <p class="muted small">Try importing individual recipe links from <a href="https://cookbook.airon.app/" target="_blank" rel="noopener noreferrer">Open Recipe Corpus cookbook</a>. Some recipes may not be available in its API.</p>
     <p class="muted small">Other sites (manual entry):</p><div class="food-links">
     <a href="https://www.allrecipes.com/" target="_blank" rel="noopener noreferrer">Allrecipes</a>
     <a href="https://www.budgetbytes.com/" target="_blank" rel="noopener noreferrer">Budget Bytes</a>
     <a href="https://www.bbcgoodfood.com/" target="_blank" rel="noopener noreferrer">Good Food</a>
-    <a href="https://www.simplyrecipes.com/" target="_blank" rel="noopener noreferrer">Simply Recipes</a></div></div>
+    <a href="https://www.simplyrecipes.com/" target="_blank" rel="noopener noreferrer">Simply Recipes</a></div></details></div>
     <div class="food-panel"><h3>Shopping list</h3><form data-form="shopping-add">
     <label>Add item <input name="name" maxlength="500" required></label><button>Add item</button></form>
     <p class="small" data-food-feedback="shopping-add" role="status">${state.foodFeedback?.type === "shopping-add" ? esc(state.foodFeedback.message) : ""}</p>
@@ -244,12 +325,16 @@ function renderFood() {
     <div class="food-panel"><h3>Weekly meal plan</h3><div class="toolbar">
     <button data-action="week-previous">Previous week</button><strong>${esc(displayDate(state.week))} – ${esc(displayDate(addDays(state.week, 6)))}</strong>
     <button data-action="week-next">Next week</button><button data-action="week-today">Current week</button></div>
-    <p class="muted small">Saving a new or replacement recipe adds its ingredients. Saving an unchanged slot does not.</p>
+    <p class="muted small">New or replaced meals add ingredients to your shopping list; unchanged meals do not. Reset lets you edit saved meals.</p>
     <div class="meal-days">${mealDays}</div></div>`;
 }
 
 async function loadFood({ quiet = false, force = false } = {}) {
   if (!state.foodRepo || state.foodBusy || (quiet && state.foodDirty)) return;
+  if (state.pendingFood) {
+    $("#food-status").textContent = "Local changes await Google Drive sync. Sync them before refreshing.";
+    return;
+  }
   const repo = state.foodRepo;
   state.foodBusy = true;
   if (!quiet) $("#food-content").inert = true;
@@ -267,7 +352,6 @@ async function loadFood({ quiet = false, force = false } = {}) {
       renderFood();
     }
     $("#food-status").textContent = "Private Google Drive sync is current.";
-    if (!quiet) notice("Food data refreshed.");
   } catch (error) {
     if (state.foodRepo === repo) $("#food-status").textContent = "Food sync failed. Refresh to retry.";
     throw error;
@@ -279,37 +363,54 @@ async function loadFood({ quiet = false, force = false } = {}) {
   }
 }
 
-async function saveFood(change, success = "Food data saved and synced.") {
-  if (!state.foodRepo) throw new Error("Connect Google first.");
+async function saveFood(change, success = "Saved locally; waiting to sync.") {
+  if (!state.foodRepo || !state.foodKey || !state.food) throw new Error("Food data is not ready. Refresh and try again.");
   if (state.foodBusy) throw new Error("Food sync is already in progress. Try again.");
+  const stored = localStorage.getItem(state.foodKey);
+  if (stored !== (state.pendingFood ? JSON.stringify(state.pendingFood) : null)) {
+    throw new Error("Food changes in another tab differ from this page. Reload this tab before saving.");
+  }
+  const data = applyFoodChange(state.food, change);
+  if (new TextEncoder().encode(JSON.stringify(data)).length > 1_000_000) throw new Error("Food data exceeds 1 MB; nothing was saved.");
+  const pending = { base: state.pendingFood?.base || state.food, data };
+  localStorage.setItem(state.foodKey, JSON.stringify(pending));
+  state.pendingFood = pending;
+  state.food = data;
+  state.foodDirty = false;
+  if (change.type === "meal-day") state.editingDays.delete(change.day);
+  state.foodFeedback = { type: change.type, message: success };
+  renderFood();
+  $("#food-status").textContent = "Saved locally; waiting to sync to Google Drive.";
+}
+
+async function syncFood() {
+  if (!state.foodRepo || !state.foodKey || !state.pendingFood || state.foodBusy) return;
   const repo = state.foodRepo;
+  const key = state.foodKey;
+  const pending = state.pendingFood;
+  const serialized = JSON.stringify(pending);
+  if (localStorage.getItem(key) !== serialized) throw new Error("Food changes in another tab differ from this page. Reload this tab before syncing.");
   state.foodBusy = true;
-  $("#food-content").inert = true;
-  const feedback = $(`[data-food-feedback="${change.type}"]`);
-  if (feedback) feedback.textContent = "Saving to Google Drive...";
-  $("#food-status").textContent = "Saving to Google Drive...";
-  notice("Saving to Google Drive...");
+  $("#food-status").textContent = "Syncing local food changes to Google Drive...";
   try {
-    const result = await repo.change(change);
-    if (state.foodRepo !== repo) return;
-    state.food = result.data;
-    state.sha = result.sha;
-    state.foodDirty = false;
-    state.foodFeedback = { type: change.type, message: success };
-    renderFood();
-    $("#food-status").textContent = success;
-    notice(success);
-  } catch (error) {
-    if (state.foodRepo === repo) {
-      $("#food-status").textContent = "Save failed. Your form changes are still available.";
-      if (feedback) feedback.textContent = `Save failed: ${error.message}`;
+    const result = await repo.syncSnapshot(pending.base, pending.data);
+    const stored = localStorage.getItem(key);
+    if (stored === serialized) {
+      localStorage.removeItem(key);
+      if (state.foodRepo === repo) {
+        state.pendingFood = null;
+        state.sha = result.sha;
+        $("#food-status").textContent = "Private Google Drive sync is current.";
+        $(".food-status > .local-notice")?.remove();
+      }
+    } else {
+      throw new Error("Food changes were modified in another tab during sync. Reload that tab to review them.");
     }
+  } catch (error) {
+    if (state.foodRepo === repo) $("#food-status").textContent = "Food sync failed; local changes are retained. Use Sync now to retry.";
     throw error;
   } finally {
-    if (state.foodRepo === repo) {
-      state.foodBusy = false;
-      $("#food-content").inert = false;
-    }
+    if (state.foodRepo === repo) state.foodBusy = false;
   }
 }
 
@@ -333,14 +434,14 @@ async function handleSubmit(form) {
     const body = { title: requireText(values.title, "Task title", 1024), due: values.due ? `${localDate(parseDate(values.due))}T00:00:00.000Z` : null };
     await state.google.task(action === "task-create" ? "create" : "edit", form.dataset.list, form.dataset.id, body);
     await loadGoogle();
-    notice("Task saved.");
+    localStatus($("#tasks"), "Task saved.");
   } else if (action === "event-create" || action === "event-edit") {
     const body = { summary: requireText(values.title, "Event title", 1024), ...eventTimes(values.start, values.end, form.dataset.allDay === "true") };
     await state.google.event(action === "event-create" ? "create" : "edit", form.dataset.id, body);
     await loadGoogle();
-    notice("Event saved.");
+    localStatus($("#calendar"), "Event saved.");
   } else if (action === "recipe-add") {
-    await saveFood({ type: action, recipe: savedRecipe(values, crypto.randomUUID(), importedAttribution.get(form)) }, "Recipe saved and synced.");
+    await saveFood({ type: action, recipe: savedRecipe(values, crypto.randomUUID(), importedAttribution.get(form)) }, "Recipe saved locally; waiting to sync.");
   } else if (action === "recipe-edit") {
     const expected = state.food.recipes.find((item) => item.id === form.dataset.id);
     if (!expected) throw new Error("Recipe not found. Refresh food data.");
@@ -350,7 +451,7 @@ async function handleSubmit(form) {
       slot, recipeId: values[slot] || null,
       expected: state.food.meals.find((item) => item.day === form.dataset.day && item.slot === slot)?.recipeId || null,
     }));
-    await saveFood({ type: action, day: form.dataset.day, meals }, "Day saved and synced.");
+    await saveFood({ type: action, day: form.dataset.day, meals }, "Day saved locally; waiting to sync.");
   } else if (action === "shopping-add") {
     await saveFood({ type: action, item: { id: crypto.randomUUID(), name: requireText(values.name, "Shopping item", 500), source: "", checked: false } }, "Item added to shopping list.");
   } else if (action === "shopping-edit") {
@@ -366,9 +467,29 @@ async function handleAction(button) {
     if (state.foodDirty && !confirm("Discard unsaved food form changes and sign out?")) return;
     disconnectGoogle();
     notice("Signed out. Revoke access in your Google account if desired.");
+  } else if (action === "food-sync") {
+    await syncFood();
   } else if (action === "food-refresh") {
     if (!state.foodRepo) throw new Error("Connect Google first.");
+    if (state.pendingFood) throw new Error("Sync or export and discard pending changes before refreshing.");
     if (state.foodDirty && !confirm("Discard unsaved food form changes and refresh?")) return;
+    state.foodDirty = false;
+    await loadFood({ force: true });
+  } else if (action === "food-export") {
+    if (!state.pendingFood) throw new Error("There are no pending food changes to export.");
+    const url = URL.createObjectURL(new Blob([JSON.stringify(state.pendingFood.data, null, 2)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "jarvis-pending-food.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } else if (action === "food-discard") {
+    if (!state.pendingFood) throw new Error("There are no pending food changes to discard.");
+    if (state.foodDirty && !confirm("Discard unsaved food form changes too?")) return;
+    if (!confirm("Discard all pending local food changes? Export them first if you need a copy.")) return;
+    if (localStorage.getItem(state.foodKey) !== JSON.stringify(state.pendingFood)) throw new Error("Food changes in another tab differ from this page. Reload before discarding.");
+    localStorage.removeItem(state.foodKey);
+    state.pendingFood = null;
     state.foodDirty = false;
     await loadFood({ force: true });
   } else if (action === "recipe-import") {
@@ -387,23 +508,41 @@ async function handleAction(button) {
       form.elements.instructions.value = recipe.instructions;
       importedAttribution.set(form, recipe.attribution);
       form.querySelector(".import-attribution").innerHTML = attributionMarkup(recipe.attribution);
-      notice("Recipe imported. Review it before saving.");
+      localStatus(form, "Recipe imported. Review it before saving.");
     } catch (error) {
       if (state.foodRepo === repo && form.isConnected) throw error;
     } finally {
       form.inert = false;
     }
+  } else if (action === "tasks-complete-selected" || action === "tasks-delete-selected") {
+    const selected = [...$("#task-content").querySelectorAll("[data-task-select]:checked")];
+    if (!selected.length) throw new Error("Select at least one task.");
+    const deleting = action === "tasks-delete-selected";
+    if (deleting && !confirm(`Delete ${selected.length} selected task(s)? Assigned tasks may also be deleted from Docs or Chat.`)) return;
+    let updated = 0;
+    try {
+      for (const checkbox of selected) {
+        await state.google.task(deleting ? "delete" : "complete", checkbox.dataset.list, checkbox.dataset.id, deleting ? null : { status: "completed" });
+        updated++;
+      }
+    } catch (error) {
+      if (error instanceof GoogleAuthorizationError) throw error;
+      await loadGoogle();
+      throw new Error(`${updated} of ${selected.length} tasks updated. ${error.message}`);
+    }
+    await loadGoogle();
+    localStatus($("#tasks"), `${updated} task(s) ${deleting ? "deleted" : "completed"}.`);
   } else if (action?.startsWith("task-")) {
     const kind = action.slice(5);
     const body = kind === "complete" ? { status: "completed" } : kind === "reopen" ? { status: "needsAction", completed: null } : null;
     await state.google.task(kind, list, id, body);
     await loadGoogle();
-    notice("Task updated.");
+    localStatus($("#tasks"), "Task updated.");
   } else if (action === "event-delete") {
     if (!confirm("Delete this calendar event? For a recurring event, this deletes only this occurrence.")) return;
     await state.google.event("delete", id);
     await loadGoogle();
-    notice("Event deleted.");
+    localStatus($("#calendar"), "Event deleted.");
   } else if (action?.startsWith("calendar-")) {
     const window = calendarWindow(state.view, state.selected);
     if (action === "calendar-view") state.view = view;
@@ -411,6 +550,26 @@ async function handleAction(button) {
     if (action === "calendar-next") state.selected = window.next;
     if (action === "calendar-today") state.selected = today();
     await loadGoogle();
+  } else if (action === "meal-reset") {
+    if (state.foodDirty && !confirm("Discard unsaved food form changes and edit this day?")) return;
+    state.foodDirty = false;
+    state.editingDays.add(button.closest("form").dataset.day);
+    renderFood();
+  } else if (action === "layout-toggle") {
+    state.customizing = !state.customizing;
+    button.setAttribute("aria-pressed", String(state.customizing));
+    button.textContent = state.customizing ? "Done customizing" : "Customize homepage";
+    $("#layout-help").hidden = !state.customizing;
+    updateLayoutControls();
+  } else if (action === "layout-up" || action === "layout-down") {
+    const section = button.closest("section");
+    const sibling = action === "layout-up" ? section.previousElementSibling : section.nextElementSibling;
+    if (sibling) {
+      if (action === "layout-up") sibling.before(section);
+      else sibling.after(section);
+      saveLayout();
+      section.querySelector(`[data-action="${action}"]`).focus();
+    }
   } else if (action === "recipe-random") {
     if (state.foodDirty && !confirm("Discard unsaved food form changes and choose a recipe?")) return;
     state.foodDirty = false;
@@ -441,6 +600,67 @@ async function handleAction(button) {
   }
 }
 
+const defaultWidths = { focus: 6, schedule: 6, tasks: 4, calendar: 8, food: 12 };
+
+function saveLayout() {
+  if (!state.layoutKey) throw new Error("Homepage preferences are not ready to save.");
+  const sections = [...$("#homepage-grid").children];
+  const layout = sections.map((section) => ({
+    id: section.id,
+    width: Number(section.dataset.width || defaultWidths[section.id]),
+    height: Number(section.dataset.height || 0),
+  }));
+  localStorage.setItem(state.layoutKey, JSON.stringify(layout));
+}
+
+function restoreLayout() {
+  const grid = $("#homepage-grid");
+  const raw = localStorage.getItem(state.layoutKey);
+  if (!raw) {
+    for (const id of Object.keys(defaultWidths)) {
+      const section = document.getElementById(id);
+      delete section.dataset.width;
+      delete section.dataset.height;
+      section.style.removeProperty("--section-width");
+      section.style.removeProperty("--section-height");
+      grid.append(section);
+    }
+    updateLayoutControls();
+    return;
+  }
+  const layout = JSON.parse(raw);
+  if (!Array.isArray(layout) || layout.length !== Object.keys(defaultWidths).length ||
+      new Set(layout.map((item) => item?.id)).size !== layout.length ||
+      layout.some((item) => !Object.hasOwn(defaultWidths, item?.id) || ![4, 6, 8, 12].includes(item.width) || ![0, 300, 500, 700].includes(item.height))) {
+    throw new Error("Saved homepage layout is invalid. Clear this browser's site data to reset it.");
+  }
+  for (const item of layout) {
+    const section = document.getElementById(item.id);
+    section.dataset.width = item.width;
+    section.dataset.height = item.height;
+    section.style.setProperty("--section-width", item.width);
+    section.style.setProperty("--section-height", `${item.height}px`);
+    grid.append(section);
+  }
+  updateLayoutControls();
+}
+
+function updateLayoutControls() {
+  $("#homepage-grid").classList.toggle("customizing", state.customizing);
+  for (const section of $("#homepage-grid").children) {
+    section.querySelector(".section-title").draggable = state.customizing;
+    section.querySelector(".layout-controls")?.remove();
+    if (!state.customizing) continue;
+    const controls = document.createElement("div");
+    controls.className = "layout-controls";
+    controls.innerHTML = `<button type="button" data-action="layout-up" aria-label="Move ${attr(section.querySelector("h2").textContent)} earlier">↑</button>
+      <button type="button" data-action="layout-down" aria-label="Move ${attr(section.querySelector("h2").textContent)} later">↓</button>
+      <label>Width <select data-layout="width">${[[4, "One third"], [6, "Half"], [8, "Two thirds"], [12, "Full"]].map(([value, name]) => `<option value="${value}"${Number(section.dataset.width || defaultWidths[section.id]) === value ? " selected" : ""}>${name}</option>`).join("")}</select></label>
+      <label>Minimum height <select data-layout="height">${[[0, "Automatic"], [300, "Small"], [500, "Medium"], [700, "Large"]].map(([value, name]) => `<option value="${value}"${Number(section.dataset.height || 0) === value ? " selected" : ""}>${name}</option>`).join("")}</select></label>`;
+    section.querySelector(".section-title").after(controls);
+  }
+}
+
 $("#today").textContent = today().toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 $("#google-connect").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -457,15 +677,15 @@ $("#google-connect").addEventListener("submit", (event) => {
           const expiresAt = Date.now() + response.expires_in * 1000;
           sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: response.access_token, expiresAt }));
           await connectGoogle(response.access_token, expiresAt);
-        } catch (error) { fail(error); }
+        } catch (error) { fail(error, $("#google-connect")); }
       },
       error_callback: () => {
         button.disabled = false;
-        fail(new Error("Google sign-in was interrupted or blocked."));
+        fail(new Error("Google sign-in was interrupted or blocked."), $("#google-connect"));
       },
     });
     client.requestAccessToken({ prompt: "select_account" });
-  } catch (error) { button.disabled = false; fail(error); }
+  } catch (error) { button.disabled = false; fail(error, $("#google-connect")); }
 });
 
 document.addEventListener("submit", async (event) => {
@@ -473,15 +693,58 @@ document.addEventListener("submit", async (event) => {
   if (!(form instanceof HTMLFormElement) || !form.dataset.form) return;
   event.preventDefault();
   const button = form.querySelector('button[type="submit"], button:not([type])');
+  const section = form.closest("section");
   if (button) button.disabled = true;
-  try { await handleSubmit(form); } catch (error) { fail(error); } finally { if (button) button.disabled = false; }
+  try { await handleSubmit(form); } catch (error) { fail(error, form.isConnected ? form : section); } finally { if (button) button.disabled = false; }
 });
 document.addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-action]");
   if (!button) return;
+  const section = button.closest("section");
   button.disabled = true;
-  try { await handleAction(button); } catch (error) { fail(error); } finally { button.disabled = false; }
+  try { await handleAction(button); } catch (error) { fail(error, button.isConnected ? button : section); } finally {
+    button.disabled = false;
+    if (button.isConnected && button.dataset.action.startsWith("tasks-")) updateTaskSelection();
+  }
 });
+$("#calendar-content").addEventListener("contextmenu", (event) => {
+  const day = event.target.closest("[data-calendar-day]");
+  if (!day || event.target.closest("li, form")) return;
+  event.preventDefault();
+  const details = day.querySelector(".day-add");
+  details.open = true;
+  details.querySelector('input[name="title"]').focus();
+});
+$("#task-content").addEventListener("change", (event) => {
+  if (event.target.matches("[data-task-select]")) updateTaskSelection();
+});
+$("#homepage-grid").addEventListener("change", (event) => {
+  const select = event.target.closest("select[data-layout]");
+  if (!select) return;
+  const section = select.closest("section");
+  const property = select.dataset.layout;
+  section.dataset[property] = select.value;
+  section.style.setProperty(`--section-${property}`, property === "height" ? `${select.value}px` : select.value);
+  try { saveLayout(); } catch (error) { fail(error, select); }
+});
+let draggedSection = null;
+$("#homepage-grid").addEventListener("dragstart", (event) => {
+  if (!state.customizing || !event.target.matches(".section-title")) return;
+  draggedSection = event.target.closest("section");
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData("text/plain", draggedSection.id);
+});
+$("#homepage-grid").addEventListener("dragover", (event) => {
+  if (draggedSection && event.target.closest("#homepage-grid > section")) event.preventDefault();
+});
+$("#homepage-grid").addEventListener("drop", (event) => {
+  const target = event.target.closest("#homepage-grid > section");
+  if (!draggedSection || !target || target === draggedSection) return;
+  event.preventDefault();
+  target.before(draggedSection);
+  try { saveLayout(); } catch (error) { fail(error, draggedSection); }
+});
+$("#homepage-grid").addEventListener("dragend", () => { draggedSection = null; });
 $("#food-content").addEventListener("input", () => { state.foodDirty = true; });
 $("#food-content").addEventListener("change", () => { state.foodDirty = true; });
 
@@ -496,7 +759,7 @@ try {
       throw new Error("The saved Google session was invalid. Connect Google again.");
     }
     if (typeof session?.token === "string" && session.token && Number.isFinite(session.expiresAt) && session.expiresAt > Date.now()) {
-      connectGoogle(session.token, session.expiresAt).catch(fail);
+      connectGoogle(session.token, session.expiresAt).catch((error) => fail(error, $("#dashboard").hidden ? $("#google-connect") : $("#food")));
     } else {
       sessionStorage.removeItem(SESSION_KEY);
     }
@@ -504,10 +767,12 @@ try {
 } catch (error) { fail(error); }
 
 setInterval(() => {
-  if (!document.hidden && state.foodRepo && !state.foodDirty) {
+  if (state.pendingFood) {
+    syncFood().catch((error) => fail(error, $(".food-status")));
+  } else if (!document.hidden && state.foodRepo && !state.foodDirty) {
     loadFood({ quiet: true }).catch((error) => {
       $("#food-status").textContent = "Food sync failed. Refresh to retry.";
-      fail(error);
+      fail(error, $(".food-status"));
     });
   }
-}, 30000);
+}, 120000);

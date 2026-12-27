@@ -173,6 +173,21 @@ export class DriveFoodRepository {
   async change(change) {
     const current = await this.read();
     const data = applyFoodChange(current.data, change);
+    return this.write(current, data);
+  }
+
+  async syncSnapshot(base, data) {
+    validateFood(base);
+    validateFood(data);
+    const current = await this.read();
+    if (JSON.stringify(current.data) === JSON.stringify(data)) return current;
+    if (JSON.stringify(current.data) !== JSON.stringify(base)) {
+      throw new Error("Food data changed on another device. Pending local changes were retained; resolve the conflict before syncing.");
+    }
+    return this.write(current, data);
+  }
+
+  async write(current, data) {
     if (JSON.stringify(data) === JSON.stringify(current.data)) return current;
     const content = JSON.stringify(data);
     if (new TextEncoder().encode(content).length > 1_000_000) throw new Error("Food data exceeds 1 MB; nothing was saved.");

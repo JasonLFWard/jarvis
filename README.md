@@ -5,7 +5,83 @@ Google Tasks and the primary Google Calendar, and stores recipes, weekly meals,
 and shopping items in each user's private Google Drive app-data folder. Recipes
 can be entered manually or imported from supported links.
 
-## 1. Publish the app
+## Run and test locally before pushing
+
+The published app is the static site, not the legacy Flask app. These steps use
+PowerShell on Windows.
+
+1. Install [Node.js](https://nodejs.org/) 20 or newer, Python 3 with the Windows
+   Python launcher (`py`), and Git. Open PowerShell in the repository folder and
+   check the tools:
+
+   ```powershell
+   node --version
+   py -3 --version
+   git --version
+   ```
+
+2. Run the static app's automated tests:
+
+   ```powershell
+   node --test tests\static.test.js
+   ```
+
+   The tests use mock services; they do not require a Google account. For the
+   legacy Flask prototype, its separate tests require its Python dependencies:
+   `.\.venv\Scripts\python -m unittest discover -s tests`.
+
+3. Make an isolated preview containing only the public site files. **Do not run
+   a generic web server from the repository root**: it could expose
+   `client_secret.json` and the local food database.
+
+   ```powershell
+   $repo = (Get-Location).Path
+   $preview = Join-Path $env:TEMP ("jarvis-preview-" + [guid]::NewGuid().ToString("N"))
+   New-Item -ItemType Directory -Path $preview
+   Write-Host "Preview folder: $preview"
+   Copy-Item -Path .\index.html, .\style.css -Destination $preview
+   Copy-Item -Path .\src -Destination $preview -Recurse
+   Set-Location $preview
+   py -3 -m http.server 8000 --bind 127.0.0.1
+   ```
+
+   Open [http://localhost:8000/](http://localhost:8000/) in a browser. Keep the
+   PowerShell window open while testing. If port 8000 is in use, choose another
+   port in the command and URL.
+
+4. The sign-in screen can be inspected without signing in. To test connected
+   features, follow **Configure Google** below and add `http://localhost:8000`
+   as an authorized JavaScript origin for your Web application client. Use the
+   same hostname and port in the browser; if you change the port, authorize
+   that origin instead. Sign in with an allowed test account.
+
+   **Connected tests use real Google data.** Create temporary tasks and events
+   you can safely remove, and use a test account or carefully chosen food data.
+   Check calendar navigation and event creation, task selection, homepage
+   customization, and meal saving. Food changes are saved locally and later
+   synced to Drive; use **Sync now** to verify without waiting.
+
+5. Press **Ctrl+C** in PowerShell to stop the server. Return to the repository
+   with `Set-Location $repo`. Preview files are copies: after making changes,
+   repeat step 3 to create a fresh preview. You can delete the printed
+   `jarvis-preview-...` temporary folder when finished. Before pushing, review
+   `git status --short` and `git diff`, and make sure no secrets or local food
+   data are included.
+
+6. Stage only files you reviewed (repeat the first command for each file), then
+   inspect, commit, and push them:
+
+   ```powershell
+   git add -- .\style.css
+   git diff --cached
+   git commit -m "Update dashboard"
+   git push
+   ```
+
+   If Git says the branch has no upstream, follow its suggested `git push`
+   command to set one. Do not stage `client_secret.json` or `food.sqlite3`.
+
+## Publish the app
 
 Create a GitHub repository for the website and publish its root using
 [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-github-pages-site).
@@ -19,7 +95,7 @@ The URL normally looks like `https://USERNAME.github.io/REPOSITORY/`.
 GitHub Pages must serve the files over HTTPS. The app does not need a Python
 server after publication.
 
-## 2. Configure Google
+## Configure Google
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), enable the
    Google Tasks API, Google Calendar API, and Google Drive API.
@@ -44,6 +120,13 @@ permissions. Public use may require Google OAuth verification. The app can
 create, edit, complete, reopen, and delete tasks, and create, edit, and delete
 primary-calendar events.
 
+Use the checkboxes to complete or delete multiple selected tasks. The arrows
+beside the calendar move to the previous or next displayed period. Right-click a
+day (or use its **Add event** control) to create a timed or all-day event.
+**Customize homepage** lets you reorder sections by dragging their titles or
+using the move buttons and choose section widths and minimum heights. The layout
+is saved for that Google account in this browser, not synced between devices.
+
 Task deletion is immediate. Deleting a task assigned from Docs or Chat may also
 delete its original. Recurring event changes affect the displayed occurrence
 only. Calendar occurrences are labeled as recurring or not. The Google Tasks
@@ -52,7 +135,7 @@ whether a task repeats; check Google Tasks for that information. Timed event inp
 `2026-12-25T10:00:00-05:00`; all-day end dates are exclusive. The next-task
 suggestion uses task dates and list order, not availability or priorities.
 
-## 3. Food sync
+## Food sync
 
 Food data syncs automatically to the signed-in user's Google Drive app-data
 folder. It is not visible in the normal Drive file list and isn't shared with
@@ -60,15 +143,24 @@ other users. The folder is deleted if the user removes the app's data or
 uninstalls the app from Drive; it is not a separate backup. Use a trusted browser:
 page code and browser extensions can access the data and token.
 
-Changes save immediately and the app checks for updates approximately every
-30 seconds; unsaved form edits defer background refresh. Stale edits to the same
-item are rejected where detected. **Avoid saving from two devices at the same
-time**: Drive writes are not atomic conditional updates, so simultaneous saves
-can overwrite one another or create duplicate files. If duplicates are detected,
-sync stops rather than picking one. Use **Refresh food data** to reload manually.
-Saves require an internet connection and are not an offline queue. If a
-connection drops during a save, refresh before retrying to check whether it
-completed. The food file is limited to 1 MB.
+Submitted food changes are saved in this browser and batched to Drive about
+every two minutes while the app is open. **Sync now** sends them sooner.
+Closing the tab or signing out retains pending changes for the same Google
+account on this browser and origin; reconnect there to resume sync. Local preview
+and GitHub Pages have separate browser storage. Clearing site data removes
+pending changes, and other page scripts or browser extensions can read them. Unsubmitted
+form edits are not saved. Tasks and calendar events still update Google
+immediately.
+
+The app also checks Drive about every two minutes when there are no pending
+changes or unsaved form edits. If Drive data has changed since the local batch
+started, sync stops and keeps the local copy. Under **Sync options**, export
+pending changes before discarding them and refreshing, then review and re-enter
+any needed changes.
+**Avoid saving from multiple tabs or devices at the same time**: Drive writes
+are not atomic conditional updates, so simultaneous saves can overwrite one
+another or create duplicate files. If duplicates are detected, sync stops rather
+than picking one. The food file is limited to 1 MB.
 
 Existing food data in a private GitHub repository is not migrated or deleted;
 Drive starts empty. The old GitHub token is removed from this tab's session
@@ -79,7 +171,8 @@ Save all three meal selections for a day together with **Save day**. Adding or
 replacing a meal copies its ingredient lines to the shopping list.
 Saving an unchanged slot does not add them again. Ingredients are not combined,
 and deleting a meal or recipe does not remove shopping items. Deleting a recipe
-removes it from meal slots.
+removes it from meal slots. A day with saved meals shows **Reset**; select it to
+edit the day without deleting its saved meals.
 
 ### Import recipes
 
@@ -101,10 +194,3 @@ not used by the static app. Existing local food data is not migrated
 automatically. The local prototype must not be exposed to the
 internet. Do not serve the entire project folder with a generic web server:
 it can expose `client_secret.json` and the local food database.
-
-## Tests
-
-```powershell
-node --test tests\static.test.js
-.\.venv\Scripts\python -m unittest discover -s tests
-```
