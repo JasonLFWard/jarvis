@@ -16,7 +16,7 @@ const THEME_KEY = "jarvis-theme";
 const state = {
   google: null, foodRepo: null, food: null, sha: null, foodBusy: false, foodDirty: false, expiryTimer: null,
   lists: [], events: [], todayEvents: [], view: "week", selected: today(), week: monday(today()), choice: null, foodFeedback: null,
-  foodKey: null, layoutKey: null, pendingFood: null, editingDays: new Set(), customizing: false,
+  foodKey: null, layoutKey: null, financesKey: null, finances: null, pendingFood: null, editingDays: new Set(), customizing: false,
 };
 
 function notice(message, error = false) {
@@ -82,6 +82,8 @@ function disconnectGoogle() {
   state.foodDirty = false; state.foodBusy = false; state.choice = null;
   state.foodKey = null; state.pendingFood = null; state.editingDays.clear();
   state.layoutKey = null;
+  state.financesKey = null;
+  state.finances = null;
   state.foodFeedback = null;
   state.lists = []; state.events = []; state.todayEvents = [];
   $("#suggestion").textContent = "Connect Google to see tasks.";
@@ -91,6 +93,7 @@ function disconnectGoogle() {
   $("#food-content").textContent = "Loading food data...";
   $("#food-content").inert = false;
   $("#food-status").textContent = "Loading food data...";
+  $("#finances-content").textContent = "Connect Google to manage finances.";
   $("#dashboard").hidden = true;
   $("#login").hidden = false;
 }
@@ -121,6 +124,7 @@ async function initializeFood(client) {
   state.foodKey = `jarvis-food-pending-${about.user.permissionId}`;
   state.layoutKey = `jarvis-layout-${about.user.permissionId}`;
   restoreLayout();
+  initializeFinances(about.user.permissionId);
   const stored = localStorage.getItem(state.foodKey);
   if (stored) {
     const pending = JSON.parse(stored);
@@ -132,6 +136,118 @@ async function initializeFood(client) {
     $("#food-status").textContent = "Local changes await Google Drive sync.";
   }
   if (!state.pendingFood) await loadFood();
+}
+
+function emptyFinances() {
+  const year = new Date().getFullYear();
+  return {
+    version: 1,
+    budget: { month: localDate(new Date()).slice(0, 7), income: 0, categories: [] },
+    debts: [],
+    plan: Array.from({ length: 5 }, (_, index) => ({ year: year + index, goal: "", target: "" })),
+  };
+}
+
+function validateFinances(value) {
+  if (!value || value.version !== 1 || !value.budget || !Array.isArray(value.budget.categories) ||
+      !Array.isArray(value.debts) || !Array.isArray(value.plan) || value.plan.length !== 5) {
+    throw new Error("Saved finances data is invalid.");
+  }
+}
+
+function initializeFinances(permissionId) {
+  state.financesKey = `jarvis-finances-${permissionId}`;
+  const stored = localStorage.getItem(state.financesKey);
+  if (stored) {
+    try {
+      const data = JSON.parse(stored);
+      validateFinances(data);
+      state.finances = data;
+    } catch (error) {
+      throw new Error("Saved finances data could not be loaded. Export or clear this browser's site data.");
+    }
+  } else {
+    state.finances = emptyFinances();
+  }
+  renderFinances();
+}
+
+function money(value) {
+  const amount = Number.isFinite(Number(value)) ? Number(value) : 0;
+  return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(amount);
+}
+
+function nonnegativeNumber(value, label) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) throw new Error(`${label} must be zero or greater.`);
+  return Math.round(number * 100) / 100;
+}
+
+function saveFinances() {
+  if (!state.financesKey || !state.finances) throw new Error("Finances are not ready to save.");
+  validateFinances(state.finances);
+  localStorage.setItem(state.financesKey, JSON.stringify(state.finances));
+  renderFinances();
+}
+
+function renderFinances() {
+  const finances = state.finances;
+  if (!finances) return;
+  const budget = finances.budget;
+  const planned = budget.categories.reduce((total, item) => total + Number(item.planned || 0), 0);
+  const actual = budget.categories.reduce((total, item) => total + Number(item.actual || 0), 0);
+  const debtTotal = finances.debts.reduce((total, item) => total + Number(item.balance || 0), 0);
+  const remaining = Number(budget.income || 0) - actual;
+  const categories = budget.categories.map((item) => `<div class="finance-row">
+      <strong>${esc(item.name)}</strong>
+      <span class="small muted">Plan ${esc(money(item.planned))}</span>
+      <span class="small muted">Actual ${esc(money(item.actual))}</span>
+      <div class="toolbar"><details><summary>Edit</summary><form data-form="finance-category-edit" data-id="${attr(item.id)}">
+        <label>Name <input name="name" maxlength="100" value="${attr(item.name)}" required></label>
+        <label>Planned <input name="planned" type="number" min="0" step="0.01" value="${attr(item.planned)}" required></label>
+        <label>Actual <input name="actual" type="number" min="0" step="0.01" value="${attr(item.actual)}" required></label>
+        <button>Save category</button></form></details>
+        <button class="danger" data-action="finance-category-delete" data-id="${attr(item.id)}" aria-label="Delete ${attr(item.name)}">Delete</button></div></div>`).join("");
+  const debts = finances.debts.map((item) => `<div class="finance-row">
+      <strong>${esc(item.name)}</strong>
+      <span class="small">Balance ${esc(money(item.balance))}</span>
+      <span class="small muted">${esc(item.rate)}% · ${esc(money(item.minimum))}/mo</span>
+      <div class="toolbar"><details><summary>Edit</summary><form data-form="finance-debt-edit" data-id="${attr(item.id)}">
+        <label>Name <input name="name" maxlength="100" value="${attr(item.name)}" required></label>
+        <label>Balance <input name="balance" type="number" min="0" step="0.01" value="${attr(item.balance)}" required></label>
+        <label>Minimum payment <input name="minimum" type="number" min="0" step="0.01" value="${attr(item.minimum)}" required></label>
+        <label>Interest rate (%) <input name="rate" type="number" min="0" step="0.01" value="${attr(item.rate)}" required></label>
+        <button>Save debt</button></form></details>
+        <button class="danger" data-action="finance-debt-delete" data-id="${attr(item.id)}" aria-label="Delete ${attr(item.name)}">Delete</button></div></div>`).join("");
+  const planRows = finances.plan.map((item, index) => `<div class="finance-plan-row">
+      <label>Year <input name="year-${index}" type="number" min="2000" max="2100" value="${attr(item.year)}" required></label>
+      <label>Target <input name="target-${index}" type="number" min="0" step="0.01" value="${attr(item.target)}" required></label>
+      <label>Goal <input name="goal-${index}" maxlength="200" value="${attr(item.goal)}" placeholder="Pay off, buy, save..."></label></div>`).join("");
+  $("#finances-content").innerHTML = `<p class="section-intro">Keep monthly budgets, debt payoff targets and long-range goals in one place.</p>
+    <div class="finance-summary">
+      <div class="finance-stat">Monthly income<strong>${esc(money(budget.income))}</strong></div>
+      <div class="finance-stat">Monthly remaining<strong>${esc(money(remaining))}</strong></div>
+      <div class="finance-stat">Budget actual<strong>${esc(money(actual))}</strong></div>
+      <div class="finance-stat">Total debt<strong>${esc(money(debtTotal))}</strong></div>
+    </div>
+    <div class="finance-columns">
+      <div class="finance-panel"><h3>Monthly budget</h3>
+        <form data-form="finance-budget"><label>Budget month <input name="month" type="month" value="${attr(budget.month)}" required></label>
+          <label>Monthly income <input name="income" type="number" min="0" step="0.01" value="${attr(budget.income)}" required></label><button>Save budget</button></form>
+        <form data-form="finance-category-add"><label>Category <input name="name" maxlength="100" placeholder="Housing" required></label>
+          <div class="toolbar"><label>Planned <input name="planned" type="number" min="0" step="0.01" value="0" required></label>
+          <label>Actual <input name="actual" type="number" min="0" step="0.01" value="0" required></label></div><button>Add category</button></form>
+        <p class="small muted">Planned: ${esc(money(planned))} · Actual: ${esc(money(actual))}</p>
+        ${categories || '<p class="muted small">No budget categories yet.</p>'}</div>
+      <div class="finance-panel"><h3>Debt tracker</h3>
+        <form data-form="finance-debt-add"><label>Name <input name="name" maxlength="100" placeholder="Credit card" required></label>
+          <label>Balance <input name="balance" type="number" min="0" step="0.01" required></label>
+          <label>Minimum payment <input name="minimum" type="number" min="0" step="0.01" value="0" required></label>
+          <label>Interest rate (%) <input name="rate" type="number" min="0" step="0.01" value="0" required></label><button>Add debt</button></form>
+        ${debts || '<p class="muted small">No debts tracked.</p>'}</div>
+      <div class="finance-panel finance-wide"><h3>Five-year plan</h3>
+        <form data-form="finance-plan">${planRows}<button>Save five-year plan</button></form></div>
+    </div>`;
 }
 
 function formValues(form) {
@@ -442,7 +558,50 @@ function savedRecipe(values, id, attribution) {
 async function handleSubmit(form) {
   const values = formValues(form);
   const action = form.dataset.form;
-  if (action === "calendar-date") {
+  if (action === "finance-budget") {
+    state.finances.budget.month = requireText(values.month, "Budget month", 7);
+    state.finances.budget.income = nonnegativeNumber(values.income, "Monthly income");
+    saveFinances();
+    localStatus($("#finances"), "Budget saved.");
+  } else if (action === "finance-category-add") {
+    state.finances.budget.categories.push({
+      id: crypto.randomUUID(), name: requireText(values.name, "Category name", 100),
+      planned: nonnegativeNumber(values.planned, "Planned amount"),
+      actual: nonnegativeNumber(values.actual, "Actual amount"),
+    });
+    saveFinances();
+  } else if (action === "finance-category-edit") {
+    const item = state.finances.budget.categories.find((category) => category.id === form.dataset.id);
+    if (!item) throw new Error("Budget category not found.");
+    item.name = requireText(values.name, "Category name", 100);
+    item.planned = nonnegativeNumber(values.planned, "Planned amount");
+    item.actual = nonnegativeNumber(values.actual, "Actual amount");
+    saveFinances();
+  } else if (action === "finance-debt-add") {
+    state.finances.debts.push({
+      id: crypto.randomUUID(), name: requireText(values.name, "Debt name", 100),
+      balance: nonnegativeNumber(values.balance, "Debt balance"),
+      minimum: nonnegativeNumber(values.minimum, "Minimum payment"),
+      rate: nonnegativeNumber(values.rate, "Interest rate"),
+    });
+    saveFinances();
+  } else if (action === "finance-debt-edit") {
+    const item = state.finances.debts.find((debt) => debt.id === form.dataset.id);
+    if (!item) throw new Error("Debt not found.");
+    item.name = requireText(values.name, "Debt name", 100);
+    item.balance = nonnegativeNumber(values.balance, "Debt balance");
+    item.minimum = nonnegativeNumber(values.minimum, "Minimum payment");
+    item.rate = nonnegativeNumber(values.rate, "Interest rate");
+    saveFinances();
+  } else if (action === "finance-plan") {
+    state.finances.plan = Array.from({ length: 5 }, (_, index) => ({
+      year: Number(values[`year-${index}`]),
+      target: nonnegativeNumber(values[`target-${index}`], "Five-year target"),
+      goal: String(values[`goal-${index}`] || "").trim().slice(0, 200),
+    }));
+    saveFinances();
+    localStatus($("#finances"), "Five-year plan saved.");
+  } else if (action === "calendar-date") {
     state.selected = parseDate(values.date);
     await loadGoogle();
   } else if (action === "task-create" || action === "task-edit") {
@@ -486,6 +645,18 @@ async function handleAction(button) {
     const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     localStorage.setItem(THEME_KEY, theme);
     applyTheme(theme);
+  } else if (action === "finance-category-delete") {
+    const item = state.finances.budget.categories.find((category) => category.id === id);
+    if (!item) throw new Error("Budget category not found.");
+    if (!confirm(`Delete the ${item.name} budget category?`)) return;
+    state.finances.budget.categories = state.finances.budget.categories.filter((category) => category.id !== id);
+    saveFinances();
+  } else if (action === "finance-debt-delete") {
+    const item = state.finances.debts.find((debt) => debt.id === id);
+    if (!item) throw new Error("Debt not found.");
+    if (!confirm(`Delete ${item.name} from debt tracking?`)) return;
+    state.finances.debts = state.finances.debts.filter((debt) => debt.id !== id);
+    saveFinances();
   } else if (action === "google-disconnect") {
     if (state.foodDirty && !confirm("Discard unsaved food form changes and sign out?")) return;
     disconnectGoogle();
@@ -633,7 +804,7 @@ async function handleAction(button) {
   }
 }
 
-const defaultWidths = { focus: 6, schedule: 6, tasks: 4, calendar: 8, food: 12 };
+const defaultWidths = { focus: 6, schedule: 6, tasks: 4, calendar: 8, food: 12, finances: 12 };
 
 function clearSectionPlacement(section) {
   delete section.dataset.column;
@@ -690,6 +861,10 @@ function restoreLayout() {
     return;
   }
   const layout = JSON.parse(raw);
+  if (Array.isArray(layout) && layout.length === Object.keys(defaultWidths).length - 1 &&
+      layout.every((item) => Object.hasOwn(defaultWidths, item?.id) && item.id !== "finances")) {
+    layout.push({ id: "finances", width: defaultWidths.finances, height: 0 });
+  }
   if (!Array.isArray(layout) || layout.length !== Object.keys(defaultWidths).length ||
       new Set(layout.map((item) => item?.id)).size !== layout.length ||
       layout.some((item) => !Object.hasOwn(defaultWidths, item?.id) ||

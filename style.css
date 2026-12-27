@@ -67,6 +67,7 @@ p { line-height: 1.55; }
 #tasks { --accent: #365cb5; --accent-soft: #e8efff; }
 #calendar { --accent: #6851b5; --accent-soft: #eee9fb; }
 #food { --accent: #a74d3e; --accent-soft: #fff0e8; }
+#finances { --accent: #2f8068; --accent-soft: #e5f5ef; }
 section:not(.login), .notice {
   min-width: 0; background: var(--glass); border: 1px solid rgba(255, 255, 255, .9); border-radius: 22px;
   box-shadow: 0 14px 40px rgba(54, 68, 109, .09), inset 0 1px rgba(255, 255, 255, .8);
@@ -175,6 +176,19 @@ dialog::backdrop { background: rgba(28, 37, 65, .48); }
 .meal-day > strong { color: #75453e; }
 .checked-item { text-decoration: line-through; color: #59677b; }
 .recipe-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.finance-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.finance-stat { padding: 14px; border: 1px solid #dce5e2; border-radius: 14px; background: rgba(255, 255, 255, .72); }
+.finance-stat strong { display: block; margin-top: 3px; color: #245b49; font-size: 1.18rem; }
+.finance-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; }
+.finance-panel { min-width: 0; padding: 16px; border: 1px solid rgba(191, 211, 202, .7); border-radius: 16px; background: rgba(255, 255, 255, .54); }
+.finance-panel h3 { margin-top: 0; }
+.finance-row { display: grid; grid-template-columns: minmax(100px, 1.4fr) repeat(2, minmax(72px, .7fr)) auto; align-items: center; gap: 7px; padding: 8px 0; border-top: 1px solid var(--line); }
+.finance-row input { margin: 0; }
+.finance-row > span { min-width: 0; }
+.finance-plan-row { display: grid; grid-template-columns: 82px 110px minmax(140px, 1fr); align-items: end; gap: 8px; }
+.finance-plan-row label { margin: 0; }
+.finance-plan-row input { margin: 5px 0 0; }
+.finance-wide { grid-column: 1 / -1; }
 .login { display: grid; min-height: 90vh; place-items: center; }
 .login-card { width: min(100%, 480px); padding: 44px; background: rgba(255, 255, 255, .75); border: 1px solid rgba(255, 255, 255, .95); border-radius: 28px; box-shadow: 0 24px 70px rgba(54, 68, 109, .16); backdrop-filter: blur(24px); }
 .login-mark { width: 48px; height: 48px; margin-bottom: 26px; border-radius: 15px; font-size: 1.4rem; }
@@ -212,6 +226,7 @@ html[data-theme="dark"] #schedule { --accent: #64f3dd; --accent-soft: #193d42; }
 html[data-theme="dark"] #tasks { --accent: #70ccff; --accent-soft: #1b3653; }
 html[data-theme="dark"] #calendar { --accent: #df9cff; --accent-soft: #372449; }
 html[data-theme="dark"] #food { --accent: #ff9fc5; --accent-soft: #45293a; }
+html[data-theme="dark"] #finances { --accent: #70dbb4; --accent-soft: #173f35; }
 html[data-theme="dark"] .section-title::before { box-shadow: 0 0 0 5px var(--accent-soft), 0 0 15px var(--accent); }
 html[data-theme="dark"] h1, html[data-theme="dark"] h3,
 html[data-theme="dark"] .section-title, html[data-theme="dark"] .brand strong,
@@ -245,6 +260,9 @@ html[data-theme="dark"] .calendar-day.outside { background: #131d30; color: #9ea
 html[data-theme="dark"] .food-panel { background: rgba(27, 38, 63, .76); border-color: rgba(154, 183, 231, .23); }
 html[data-theme="dark"] .meal-day { background: rgba(25, 38, 62, .92); border-color: #4e6080; }
 html[data-theme="dark"] .meal-day > strong { color: #ffc0da; }
+html[data-theme="dark"] .finance-panel { background: rgba(27, 38, 63, .76); border-color: rgba(154, 183, 231, .23); }
+html[data-theme="dark"] .finance-stat { background: rgba(25, 38, 62, .92); border-color: #4e6080; }
+html[data-theme="dark"] .finance-stat strong { color: #93dfc3; }
 html[data-theme="dark"] .checked-item { color: #a7b6ce; }
 html[data-theme="dark"] dialog { color: #eef4ff; background: #15213a; border-color: #6684ae; }
 html[data-theme="dark"] button:focus-visible, html[data-theme="dark"] a:focus-visible,
