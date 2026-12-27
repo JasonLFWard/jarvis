@@ -123,16 +123,22 @@ primary-calendar events.
 Use the checkboxes to complete or delete multiple selected tasks. The arrows
 beside the calendar move to the previous or next displayed period. Right-click a
 day (or use its **Add event** control) to create a timed or all-day event.
-**Customize homepage** lets you reorder sections by dragging their titles or
-using the move buttons and choose section widths and minimum heights. The layout
-is saved for that Google account in this browser, not synced between devices.
+**Customize homepage** lets you move sections by dragging their titles or using
+the move buttons. Drag a section's edges or corners to resize it; widths snap
+to the grid, and shorter sections scroll. The bottom-right resize handle also
+supports arrow keys, and width and height controls remain available. On narrow
+screens, sections fill the available width. The layout is saved for that Google
+account in this browser, not synced between devices. The theme defaults to dark;
+use **Light mode** or **Dark mode** to change it for this browser and origin.
 
 Task deletion is immediate. Deleting a task assigned from Docs or Chat may also
 delete its original. Recurring event changes affect the displayed occurrence
 only. Calendar occurrences are labeled as recurring or not. The Google Tasks
 REST API does not expose a task's recurrence, so the app cannot determine
-whether a task repeats; check Google Tasks for that information. Timed event inputs need seconds and a UTC offset, such as
-`2026-12-25T10:00:00-05:00`; all-day end dates are exclusive. The next-task
+whether a task repeats; check Google Tasks for that information. Events open in
+a dialog with native date and time controls (their appearance depends on the
+browser and device). Timed events use the device's local time zone; unchanged
+event times retain their original instant. All-day end dates are exclusive. The next-task
 suggestion uses task dates and list order, not availability or priorities.
 
 ## Food sync

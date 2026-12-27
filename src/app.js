@@ -1,5 +1,5 @@
 import { DriveFoodRepository, applyFoodChange, validateFood, validUrl } from "./food.js";
-import { CLIENT_ID, GoogleAuthorizationError, GoogleClient, SCOPES, addDays, calendarWindow, eventTimes, groupEvents, localDate, monday, parseDate, suggestTask } from "./google.js";
+import { CLIENT_ID, GoogleAuthorizationError, GoogleClient, SCOPES, addDays, calendarWindow, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, monday, parseDate, suggestTask } from "./google.js";
 import { importRecipe } from "./recipe-import.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -11,6 +11,7 @@ const today = () => parseDate(localDate(new Date()));
 const displayDate = (date) => date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 const importedAttribution = new WeakMap();
 const SESSION_KEY = "jarvis-google-session";
+const THEME_KEY = "jarvis-theme";
 const state = {
   google: null, foodRepo: null, food: null, sha: null, foodBusy: false, foodDirty: false, expiryTimer: null,
   lists: [], events: [], todayEvents: [], view: "week", selected: today(), week: monday(today()), choice: null, foodFeedback: null,
@@ -24,7 +25,15 @@ function notice(message, error = false) {
   element.hidden = !message;
 }
 
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  for (const button of document.querySelectorAll("[data-action='theme-toggle']")) {
+    button.textContent = theme === "dark" ? "Light mode" : "Dark mode";
+  }
+}
+
 function localStatus(target, message) {
+  if (target.matches(".homepage-grid > section")) target = target.querySelector(".section-inner");
   let element = target.querySelector(":scope > .local-notice");
   if (!element) {
     element = document.createElement("div");
@@ -45,8 +54,10 @@ function fail(error, target = null) {
   }
   const message = error instanceof Error ? error.message : String(error);
   if (target?.closest("[hidden]")) target = state.google ? $("#food") : $("#google-connect");
+  if (target?.closest("dialog:not([open])")) target = $("#calendar");
   if (target?.isConnected) {
-    const container = target.closest("form, li, .food-status, .toolbar, section") || target;
+    let container = target.closest("form, li, .food-status, .toolbar, section") || target;
+    if (container.matches(".homepage-grid > section")) container = container.querySelector(".section-inner");
     let element = container.querySelector(":scope > .local-notice");
     if (!element) {
       element = document.createElement("div");
@@ -63,6 +74,7 @@ function fail(error, target = null) {
 }
 
 function disconnectGoogle() {
+  if ($("#event-dialog").open) $("#event-dialog").close();
   clearTimeout(state.expiryTimer);
   sessionStorage.removeItem(SESSION_KEY);
   state.google = null; state.foodRepo = null; state.food = null; state.sha = null;
@@ -184,24 +196,30 @@ function updateTaskSelection() {
   }
 }
 
-function timedInput(day, hour) {
-  const date = parseDate(day);
-  date.setHours(hour, 0, 0, 0);
-  const minutes = -date.getTimezoneOffset();
-  const offset = `${minutes < 0 ? "-" : "+"}${String(Math.floor(Math.abs(minutes) / 60)).padStart(2, "0")}:${String(Math.abs(minutes) % 60).padStart(2, "0")}`;
-  return `${localDate(date)}T${String(date.getHours()).padStart(2, "0")}:00:00${offset}`;
+function eventForm(action, event = null, allDay = false, day) {
+  const isAllDay = event ? Boolean(event.start.date) : allDay;
+  const start = event ? (isAllDay ? event.start.date : localDateTimeInput(event.start.dateTime)) : isAllDay ? day : `${day}T09:00`;
+  const end = event ? (isAllDay ? event.end.date : localDateTimeInput(event.end.dateTime)) : isAllDay ? localDate(addDays(parseDate(day), 1)) : `${day}T10:00`;
+  const timeType = isAllDay ? 'type="date"' : 'type="datetime-local" step="any"';
+  return `<form data-form="event-${action}" data-id="${attr(event?.id || "")}" data-all-day="${isAllDay}" data-start-original="${attr(event?.start.dateTime || "")}" data-end-original="${attr(event?.end.dateTime || "")}">
+    <label>Title <input name="title" value="${attr(event?.summary || "")}" required></label>
+    <label>${isAllDay ? "Start date" : "Start"} <input name="start" ${timeType} value="${attr(start)}" required></label>
+    <label>${isAllDay ? "End date (exclusive)" : "End"} <input name="end" ${timeType} value="${attr(end)}" required></label>
+    <p class="muted small">${isAllDay ? "The end date is the day after the last day of the event." : "Times use your device's local time zone."}</p>
+    <div class="toolbar"><button class="primary">${action === "create" ? "Add event" : "Save event"}</button>
+    ${event ? `<button type="button" class="danger" data-action="event-delete" data-id="${attr(event.id)}">Delete event</button>` : ""}</div></form>`;
 }
 
-function eventForm(action, event = null, allDay = false, day = "") {
-  const isAllDay = event ? Boolean(event.start.date) : allDay;
-  const start = event ? (event.start.date || event.start.dateTime) : day ? (isAllDay ? day : timedInput(day, 9)) : "";
-  const end = event ? (event.end.date || event.end.dateTime) : day ? (isAllDay ? localDate(addDays(parseDate(day), 1)) : timedInput(day, 10)) : "";
-  const timeType = isAllDay ? 'type="date"' : 'placeholder="2026-12-25T10:00:00-05:00"';
-  return `<form data-form="event-${action}" data-id="${attr(event?.id || "")}" data-all-day="${isAllDay}">
-    <label>Title <input name="title" value="${attr(event?.summary || "")}" required></label>
-    <label>${isAllDay ? "Start date" : "Start with UTC offset"} <input name="start" ${timeType} value="${attr(start)}" required></label>
-    <label>${isAllDay ? "End date (exclusive)" : "End with UTC offset"} <input name="end" ${timeType} value="${attr(end)}" required></label>
-    <button>${action === "create" ? "Add event" : "Save event"}</button></form>`;
+function openEventDialog(day, event = null) {
+  const dialog = $("#event-dialog");
+  $("#event-dialog-title").textContent = event ? "Edit event" : `Add event · ${displayDate(parseDate(day))}`;
+  $("#event-dialog-body").innerHTML = event
+    ? `${event.recurringEventId ? '<p class="muted small">Changes apply only to this recurring occurrence.</p>' : ""}${eventForm("edit", event, false, day)}`
+    : `<label>Event type <select data-event-kind><option value="timed">Timed</option><option value="all-day">All-day</option></select></label>
+      ${eventForm("create", null, false, day)}${eventForm("create", null, true, day)}`;
+  if (!event) $("#event-dialog-body form[data-all-day='true']").hidden = true;
+  dialog.showModal();
+  dialog.querySelector("form:not([hidden]) input[name=title]").focus();
 }
 
 function renderCalendar() {
@@ -213,19 +231,15 @@ function renderCalendar() {
   const days = Object.entries(grouped).map(([key, events]) => {
     const date = parseDate(key);
     return `<div data-calendar-day="${key}" class="calendar-day${key === localDate(today()) ? " today" : ""}${state.view === "month" && date.getMonth() !== state.selected.getMonth() ? " outside" : ""}">
-      <strong>${esc(displayDate(date))}</strong><details class="day-add"><summary>Add event</summary>
-      <details open><summary>All-day event</summary>${eventForm("create", null, true, key)}</details>
-      <details><summary>Timed event</summary>${eventForm("create", null, false, key)}</details></details><ul>${events.map((event) => `<li>${esc(event.summary || "Untitled event")}
+      <strong>${esc(displayDate(date))}</strong><button class="day-add" data-action="event-add" data-day="${key}" aria-label="Add event on ${attr(displayDate(date))}">Add event</button><ul>${events.map((event) => `<li>${esc(event.summary || "Untitled event")}
         <small>${esc(eventDisplay(event))}</small><small>${event.recurringEventId ? "Recurring event: changes apply to this occurrence only." : "Not recurring"}</small>
-        <details><summary>Edit or delete event</summary>${eventForm("edit", event)}
-        <button class="danger" data-action="event-delete" data-id="${attr(event.id)}">Delete event</button></details></li>`).join("")}</ul></div>`;
+        <button data-action="event-edit" data-id="${attr(event.id)}">Edit or delete event</button></li>`).join("")}</ul></div>`;
   }).join("");
   $("#calendar-content").innerHTML = `<div class="calendar-header"><strong class="calendar-period">${esc(period)}</strong>
     <div class="toolbar view-switch" aria-label="Calendar views">${["day", "week", "month"].map((view) => `<button data-action="calendar-view" data-view="${view}" ${state.view === view ? 'aria-current="page"' : ""}>${view[0].toUpperCase() + view.slice(1)}</button>`).join("")}</div></div>
     <div class="calendar-tools"><button data-action="calendar-today">Today</button>
     <form class="calendar-date" data-form="calendar-date"><label>Go to date <input name="date" type="date" value="${localDate(state.selected)}" required></label><button>Go</button></form>
-    <details class="calendar-create"><summary>Add an event</summary><details><summary>Timed event</summary>${eventForm("create")}</details>
-    <details><summary>All-day event</summary>${eventForm("create", null, true)}</details></details></div>
+    <button data-action="event-add" data-day="${localDate(state.selected)}">Add an event</button></div>
     <p class="muted small calendar-hint">Local time · Use Add event on a day or right-click it. Scroll sideways for more days.</p>
     <div class="calendar-navigation"><button class="calendar-arrow" data-action="calendar-previous" aria-label="Previous ${state.view}">←</button>
     <div class="calendar-scroll" role="region" aria-label="Calendar days" tabindex="0"><div class="calendar-grid view-${state.view}">${days}</div></div>
@@ -436,8 +450,12 @@ async function handleSubmit(form) {
     await loadGoogle();
     localStatus($("#tasks"), "Task saved.");
   } else if (action === "event-create" || action === "event-edit") {
-    const body = { summary: requireText(values.title, "Event title", 1024), ...eventTimes(values.start, values.end, form.dataset.allDay === "true") };
+    const allDay = form.dataset.allDay === "true";
+    const start = allDay ? values.start : localDateTimeOffset(values.start, form.dataset.startOriginal);
+    const end = allDay ? values.end : localDateTimeOffset(values.end, form.dataset.endOriginal);
+    const body = { summary: requireText(values.title, "Event title", 1024), ...eventTimes(start, end, allDay) };
     await state.google.event(action === "event-create" ? "create" : "edit", form.dataset.id, body);
+    $("#event-dialog").close();
     await loadGoogle();
     localStatus($("#calendar"), "Event saved.");
   } else if (action === "recipe-add") {
@@ -463,7 +481,11 @@ async function handleSubmit(form) {
 
 async function handleAction(button) {
   const { action, id, list, view } = button.dataset;
-  if (action === "google-disconnect") {
+  if (action === "theme-toggle") {
+    const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    localStorage.setItem(THEME_KEY, theme);
+    applyTheme(theme);
+  } else if (action === "google-disconnect") {
     if (state.foodDirty && !confirm("Discard unsaved food form changes and sign out?")) return;
     disconnectGoogle();
     notice("Signed out. Revoke access in your Google account if desired.");
@@ -538,9 +560,18 @@ async function handleAction(button) {
     await state.google.task(kind, list, id, body);
     await loadGoogle();
     localStatus($("#tasks"), "Task updated.");
+  } else if (action === "event-add") {
+    openEventDialog(button.dataset.day);
+  } else if (action === "event-edit") {
+    const event = state.events.find((item) => item.id === id);
+    if (!event) throw new Error("Event not found. Refresh the calendar and try again.");
+    openEventDialog(localDate(state.selected), event);
+  } else if (action === "event-dialog-close") {
+    $("#event-dialog").close();
   } else if (action === "event-delete") {
     if (!confirm("Delete this calendar event? For a recurring event, this deletes only this occurrence.")) return;
     await state.google.event("delete", id);
+    $("#event-dialog").close();
     await loadGoogle();
     localStatus($("#calendar"), "Event deleted.");
   } else if (action?.startsWith("calendar-")) {
@@ -609,6 +640,7 @@ function saveLayout() {
     id: section.id,
     width: Number(section.dataset.width || defaultWidths[section.id]),
     height: Number(section.dataset.height || 0),
+    ...(section.dataset.heightMode === "fixed" ? { heightMode: "fixed" } : {}),
   }));
   localStorage.setItem(state.layoutKey, JSON.stringify(layout));
 }
@@ -621,6 +653,7 @@ function restoreLayout() {
       const section = document.getElementById(id);
       delete section.dataset.width;
       delete section.dataset.height;
+      delete section.dataset.heightMode;
       section.style.removeProperty("--section-width");
       section.style.removeProperty("--section-height");
       grid.append(section);
@@ -631,13 +664,18 @@ function restoreLayout() {
   const layout = JSON.parse(raw);
   if (!Array.isArray(layout) || layout.length !== Object.keys(defaultWidths).length ||
       new Set(layout.map((item) => item?.id)).size !== layout.length ||
-      layout.some((item) => !Object.hasOwn(defaultWidths, item?.id) || ![4, 6, 8, 12].includes(item.width) || ![0, 300, 500, 700].includes(item.height))) {
+      layout.some((item) => !Object.hasOwn(defaultWidths, item?.id) ||
+        !Number.isInteger(item.width) || item.width < 2 || item.width > 12 ||
+        !Number.isInteger(item.height) || item.height < 0 || item.height > 10000 ||
+        (item.heightMode !== undefined && (item.heightMode !== "fixed" || item.height < 160)))) {
     throw new Error("Saved homepage layout is invalid. Clear this browser's site data to reset it.");
   }
   for (const item of layout) {
     const section = document.getElementById(item.id);
     section.dataset.width = item.width;
     section.dataset.height = item.height;
+    if (item.heightMode === "fixed") section.dataset.heightMode = "fixed";
+    else delete section.dataset.heightMode;
     section.style.setProperty("--section-width", item.width);
     section.style.setProperty("--section-height", `${item.height}px`);
     grid.append(section);
@@ -650,14 +688,30 @@ function updateLayoutControls() {
   for (const section of $("#homepage-grid").children) {
     section.querySelector(".section-title").draggable = state.customizing;
     section.querySelector(".layout-controls")?.remove();
+    section.querySelectorAll(":scope > .resize-handle").forEach((handle) => handle.remove());
     if (!state.customizing) continue;
     const controls = document.createElement("div");
     controls.className = "layout-controls";
+    const width = Number(section.dataset.width || defaultWidths[section.id]);
+    const height = Number(section.dataset.height || 0);
+    const customHeight = section.dataset.heightMode === "fixed" || ![0, 300, 500, 700].includes(height);
     controls.innerHTML = `<button type="button" data-action="layout-up" aria-label="Move ${attr(section.querySelector("h2").textContent)} earlier">↑</button>
       <button type="button" data-action="layout-down" aria-label="Move ${attr(section.querySelector("h2").textContent)} later">↓</button>
-      <label>Width <select data-layout="width">${[[4, "One third"], [6, "Half"], [8, "Two thirds"], [12, "Full"]].map(([value, name]) => `<option value="${value}"${Number(section.dataset.width || defaultWidths[section.id]) === value ? " selected" : ""}>${name}</option>`).join("")}</select></label>
-      <label>Minimum height <select data-layout="height">${[[0, "Automatic"], [300, "Small"], [500, "Medium"], [700, "Large"]].map(([value, name]) => `<option value="${value}"${Number(section.dataset.height || 0) === value ? " selected" : ""}>${name}</option>`).join("")}</select></label>`;
+      <label>Width <select data-layout="width">${Array.from({ length: 11 }, (_, index) => index + 2).map((value) => `<option value="${value}"${width === value ? " selected" : ""}>${value === 12 ? "Full" : `${value} / 12`}</option>`).join("")}</select></label>
+      <label>Height <select data-layout="height">${customHeight ? `<option value="custom" selected>Custom (${height}px)</option>` : ""}${[[0, "Automatic"], [300, "Minimum 300px"], [500, "Minimum 500px"], [700, "Minimum 700px"]].map(([value, name]) => `<option value="${value}"${!customHeight && height === value ? " selected" : ""}>${name}</option>`).join("")}</select></label>`;
     section.querySelector(".section-title").after(controls);
+    for (const direction of ["n", "s", "e", "w", "ne", "nw", "se", "sw"]) {
+      const handle = document.createElement("button");
+      handle.type = "button";
+      handle.className = `resize-handle resize-${direction}`;
+      handle.dataset.resize = direction;
+      handle.setAttribute("aria-label", `Resize ${section.querySelector("h2").textContent} with arrow keys`);
+      if (direction !== "se") {
+        handle.tabIndex = -1;
+        handle.setAttribute("aria-hidden", "true");
+      }
+      section.append(handle);
+    }
   }
 }
 
@@ -711,9 +765,22 @@ $("#calendar-content").addEventListener("contextmenu", (event) => {
   const day = event.target.closest("[data-calendar-day]");
   if (!day || event.target.closest("li, form")) return;
   event.preventDefault();
-  const details = day.querySelector(".day-add");
-  details.open = true;
-  details.querySelector('input[name="title"]').focus();
+  openEventDialog(day.dataset.calendarDay);
+});
+$("#event-dialog").addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !event.defaultPrevented) {
+    event.preventDefault();
+    event.currentTarget.close();
+  }
+});
+$("#event-dialog-body").addEventListener("change", (event) => {
+  if (!event.target.matches("[data-event-kind]")) return;
+  const allDay = event.target.value === "all-day";
+  const forms = [...$("#event-dialog-body").querySelectorAll("form")];
+  const active = forms.find((form) => !form.hidden);
+  const next = forms.find((form) => (form.dataset.allDay === "true") === allDay);
+  if (!next.elements.title.value) next.elements.title.value = active.elements.title.value;
+  for (const form of forms) form.hidden = form !== next;
 });
 $("#task-content").addEventListener("change", (event) => {
   if (event.target.matches("[data-task-select]")) updateTaskSelection();
@@ -724,8 +791,92 @@ $("#homepage-grid").addEventListener("change", (event) => {
   const section = select.closest("section");
   const property = select.dataset.layout;
   section.dataset[property] = select.value;
+  if (property === "height") delete section.dataset.heightMode;
   section.style.setProperty(`--section-${property}`, property === "height" ? `${select.value}px` : select.value);
   try { saveLayout(); } catch (error) { fail(error, select); }
+  updateLayoutControls();
+  section.querySelector(`[data-layout="${property}"]`).focus();
+});
+let resizing = null;
+$("#homepage-grid").addEventListener("pointerdown", (event) => {
+  const handle = event.target.closest("[data-resize]");
+  if (!handle || !state.customizing || event.button !== 0) return;
+  const section = handle.closest("section");
+  const rect = section.getBoundingClientRect();
+  resizing = {
+    handle, section, direction: handle.dataset.resize, x: event.clientX, y: event.clientY,
+    width: rect.width, height: rect.height,
+    previous: {
+      width: section.dataset.width, height: section.dataset.height, heightMode: section.dataset.heightMode,
+      widthStyle: section.style.getPropertyValue("--section-width"), heightStyle: section.style.getPropertyValue("--section-height"),
+    },
+    changed: false,
+  };
+  handle.setPointerCapture(event.pointerId);
+  event.preventDefault();
+});
+$("#homepage-grid").addEventListener("pointermove", (event) => {
+  if (!resizing || !resizing.handle.hasPointerCapture(event.pointerId)) return;
+  const { section, direction } = resizing;
+  const dx = event.clientX - resizing.x;
+  const dy = event.clientY - resizing.y;
+  if (Math.abs(dx) < 2 && Math.abs(dy) < 2 && !resizing.changed) return;
+  if ((direction.includes("e") || direction.includes("w")) && !matchMedia("(max-width: 650px)").matches) {
+    const grid = $("#homepage-grid");
+    const gap = parseFloat(getComputedStyle(grid).columnGap);
+    const column = (grid.getBoundingClientRect().width + gap) / 12;
+    const pixels = resizing.width + (direction.includes("e") ? dx : -dx);
+    const width = Math.max(2, Math.min(12, Math.round((pixels + gap) / column)));
+    section.dataset.width = width;
+    section.style.setProperty("--section-width", width);
+  }
+  if (direction.includes("s") || direction.includes("n")) {
+    const pixels = resizing.height + (direction.includes("s") ? dy : -dy);
+    const height = Math.max(160, Math.min(10000, Math.round(pixels / 10) * 10));
+    section.dataset.height = height;
+    section.dataset.heightMode = "fixed";
+    section.style.setProperty("--section-height", `${height}px`);
+  }
+  resizing.changed = true;
+});
+function finishResize(event, cancelled) {
+  if (!resizing || !resizing.handle.hasPointerCapture(event.pointerId)) return;
+  const { section, previous, changed } = resizing;
+  resizing = null;
+  if (cancelled) {
+    for (const key of ["width", "height", "heightMode"]) {
+      if (previous[key] === undefined) delete section.dataset[key];
+      else section.dataset[key] = previous[key];
+    }
+    for (const [property, value] of [["--section-width", previous.widthStyle], ["--section-height", previous.heightStyle]]) {
+      if (value) section.style.setProperty(property, value);
+      else section.style.removeProperty(property);
+    }
+  } else if (changed) {
+    try { saveLayout(); } catch (error) { fail(error, section); }
+  }
+  updateLayoutControls();
+}
+$("#homepage-grid").addEventListener("pointerup", (event) => finishResize(event, false));
+$("#homepage-grid").addEventListener("pointercancel", (event) => finishResize(event, true));
+$("#homepage-grid").addEventListener("keydown", (event) => {
+  const handle = event.target.closest(".resize-se");
+  if (!handle || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+  event.preventDefault();
+  const section = handle.closest("section");
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    const width = Math.max(2, Math.min(12, Number(section.dataset.width || defaultWidths[section.id]) + (event.key === "ArrowRight" ? 1 : -1)));
+    section.dataset.width = width;
+    section.style.setProperty("--section-width", width);
+  } else {
+    const height = Math.max(160, Math.min(10000, Math.round(section.getBoundingClientRect().height / 10) * 10 + (event.key === "ArrowDown" ? 20 : -20)));
+    section.dataset.height = height;
+    section.dataset.heightMode = "fixed";
+    section.style.setProperty("--section-height", `${height}px`);
+  }
+  try { saveLayout(); } catch (error) { fail(error, section); }
+  updateLayoutControls();
+  section.querySelector(".resize-se").focus();
 });
 let draggedSection = null;
 $("#homepage-grid").addEventListener("dragstart", (event) => {
@@ -749,6 +900,9 @@ $("#food-content").addEventListener("input", () => { state.foodDirty = true; });
 $("#food-content").addEventListener("change", () => { state.foodDirty = true; });
 
 try {
+  const theme = localStorage.getItem(THEME_KEY);
+  if (theme && theme !== "light" && theme !== "dark") throw new Error("The saved theme is invalid. Clear this site's saved theme and try again.");
+  applyTheme(theme || "dark");
   sessionStorage.removeItem("jarvis-github");
   const saved = sessionStorage.getItem(SESSION_KEY);
   if (saved) {

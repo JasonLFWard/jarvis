@@ -1,11 +1,34 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DriveFoodRepository, FoodRepository, applyFoodChange, validateFood } from "../src/food.js";
-import { GoogleAuthorizationError, GoogleClient, addDays, calendarWindow, eventTimes, groupEvents, localDate, parseDate, suggestTask } from "../src/google.js";
+import { GoogleAuthorizationError, GoogleClient, addDays, calendarWindow, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, parseDate, suggestTask } from "../src/google.js";
 import { importRecipe } from "../src/recipe-import.js";
 
 const empty = () => ({ version: 1, recipes: [], meals: [], shopping: [] });
 const recipe = { id: "recipe-1", name: "Soup", ingredients: "Carrots\nOnion", instructions: "Cook", sourceUrl: "https://example.com" };
+
+test("native event date-time inputs preserve unchanged instants and validate local edits", () => {
+  const original = "2026-12-25T13:45:12.123456+05:30";
+  const input = localDateTimeInput(original);
+  assert.equal(localDateTimeOffset(input, original), original);
+  const edited = localDateTimeOffset("2026-12-25T10:30");
+  assert.equal(new Date(edited).getTime(), new Date(2026, 11, 25, 10, 30).getTime());
+  assert.throws(() => localDateTimeOffset("2026-02-31T10:30"), /valid date/);
+  assert.throws(() => localDateTimeOffset("2026-12-25T25:30"), /valid date and time/);
+});
+
+test("native event date-time conversion rejects daylight-saving gaps and preserves repeated times", () => {
+  const previous = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    assert.throws(() => localDateTimeOffset("2026-03-08T02:30"), /does not exist/);
+    const laterOccurrence = "2026-11-01T01:30:00-05:00";
+    assert.equal(localDateTimeOffset("2026-11-01T01:30", laterOccurrence), laterOccurrence);
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
 
 function importFixture() {
   return {

@@ -84,6 +84,37 @@ export function suggestTask(lists) {
   return candidates[0] || null;
 }
 
+export function localDateTimeInput(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.valueOf())) throw new Error("Google returned an invalid event time.");
+  const pad = (number) => String(number).padStart(2, "0");
+  let result = `${localDate(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (date.getSeconds() || date.getMilliseconds()) result += `:${pad(date.getSeconds())}`;
+  if (date.getMilliseconds()) result += `.${String(date.getMilliseconds()).padStart(3, "0")}`;
+  return result;
+}
+
+export function localDateTimeOffset(value, original = "") {
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(value);
+  if (!match) throw new Error("Choose a valid date and time.");
+  const date = parseDate(match[1]);
+  const hour = Number(match[2]), minute = Number(match[3]), second = Number(match[4] || 0);
+  const millisecond = Number((match[5] || "").padEnd(3, "0"));
+  if (hour > 23 || minute > 59 || second > 59) throw new Error("Choose a valid date and time.");
+  const normalized = `${match[1]}T${match[2]}:${match[3]}${second || millisecond ? `:${String(second).padStart(2, "0")}` : ""}${millisecond ? `.${String(millisecond).padStart(3, "0")}` : ""}`;
+  if (original && normalized === localDateTimeInput(original)) return original;
+  date.setHours(hour, minute, second, millisecond);
+  if (localDate(date) !== match[1] || date.getHours() !== hour || date.getMinutes() !== minute ||
+      date.getSeconds() !== second || date.getMilliseconds() !== millisecond) {
+    throw new Error("That local time does not exist. Choose another time.");
+  }
+  const offset = -date.getTimezoneOffset();
+  const sign = offset < 0 ? "-" : "+";
+  const hours = String(Math.floor(Math.abs(offset) / 60)).padStart(2, "0");
+  const minutes = String(Math.abs(offset) % 60).padStart(2, "0");
+  return `${match[1]}T${match[2]}:${match[3]}:${String(second).padStart(2, "0")}${millisecond ? `.${String(millisecond).padStart(3, "0")}` : ""}${sign}${hours}:${minutes}`;
+}
+
 export function eventTimes(start, end, allDay) {
   if (allDay) {
     parseDate(start);
