@@ -13,13 +13,24 @@ function nonnegativeNumber(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
+export function fiveYearPlanText(finances) {
+  if (finances.planText !== undefined) return finances.planText;
+  return finances.plan.flatMap((item) => {
+    const tasks = item.tasks ?? (item.goal.trim() ? [{ text: item.goal, completed: false }] : []);
+    if (!tasks.length && !item.target) return [];
+    return [`${item.year}${item.target ? ` (target: ${item.target})` : ""}`,
+      ...tasks.map((task) => `[${task.completed ? "x" : " "}] ${task.text}`)];
+  }).join("\n");
+}
+
 export function validateFinances(value) {
   if (!value || value.version !== 1 || !value.budget ||
       !/^\d{4}-\d{2}$/.test(value.budget.month) ||
       !nonnegativeNumber(value.budget.income) ||
       !Array.isArray(value.budget.categories) ||
       !Array.isArray(value.debts) || !Array.isArray(value.plan) ||
-      value.plan.length !== 5) {
+      value.plan.length !== 5 ||
+      (value.planText !== undefined && !text(value.planText, 1_000_000))) {
     throw new Error("Finances data has an unsupported or invalid format.");
   }
 

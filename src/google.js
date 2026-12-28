@@ -141,6 +141,31 @@ export class GoogleAuthorizationError extends Error {
   }
 }
 
+export function recurringDeletionTargets(events, scope) {
+  if (!["occurrences", "series"].includes(scope)) throw new Error("Choose a valid deletion scope.");
+  if (!events.length || events.some((event) => !event.id || !event.recurringEventId)) {
+    throw new Error("Select at least one recurring occurrence.");
+  }
+  return [...new Set(events.map((event) => scope === "series" ? event.recurringEventId : event.id))];
+}
+
+export async function deleteRecurringEvents(client, events, scope, onDeleted) {
+  const targets = recurringDeletionTargets(events, scope);
+  let completed = 0;
+  for (const id of targets) {
+    try {
+      await client.event("delete", id);
+    } catch (error) {
+      if (error instanceof GoogleAuthorizationError) throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`${completed} of ${targets.length} ${scope} deleted. The failed request may have succeeded; check the calendar before retrying. ${message}`);
+    }
+    completed++;
+    if (onDeleted(id) === false) break;
+  }
+  return completed;
+}
+
 export class GoogleClient {
   constructor(token, expiresIn, fetcher = (...args) => globalThis.fetch(...args)) {
     this.token = token;

@@ -1,14 +1,169 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DriveFoodRepository, FoodRepository, applyFoodChange, validateFood } from "../src/food.js";
-import { GoogleAuthorizationError, GoogleClient, addDays, calendarWindow, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, parseDate, suggestTask } from "../src/google.js";
+import { GoogleAuthorizationError, GoogleClient, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, parseDate, recurringDeletionTargets, suggestTask } from "../src/google.js";
 import { importRecipe } from "../src/recipe-import.js";
 import { resizeColumns } from "../src/layout.js";
-import { DriveFinancesRepository, emptyFinances, validateFinances } from "../src/finances.js";
+import { DriveFinancesRepository, emptyFinances, fiveYearPlanText, validateFinances } from "../src/finances.js";
 import { DriveFitnessRepository, applyFitnessChange, emptyFitness, validateFitness } from "../src/fitness.js";
+import { LocalSnapshotRepository, LocalTestClient } from "../src/testing.js";
+import { DrivePlannerRepository, emptyPlanner, routineEvent, validatePlanner } from "../src/planner.js";
 
 const empty = () => ({ version: 1, recipes: [], meals: [], shopping: [] });
 const recipe = { id: "recipe-1", name: "Soup", ingredients: "Carrots\nOnion", instructions: "Cook", sourceUrl: "https://example.com" };
+
+function memoryStorage() {
+  const entries = new Map();
+  return {
+    getItem: (key) => entries.has(key) ? entries.get(key) : null,
+    setItem: (key, value) => entries.set(key, String(value)),
+  };
+}
+
+test("routine export creates a weekly series on selected days with local times and checklist", () => {
+  const previous = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const routine = { id: "routine", name: "Evening", start: "23:00", end: "01:00", days: [1, 3], steps: ["Prepare", "Rest"], progress: null };
+    const body = routineEvent(routine, "2027-01-05", "America/New_York");
+    assert.equal(body.start.dateTime, "2027-01-06T23:00:00-05:00");
+    assert.equal(body.end.dateTime, "2027-01-07T01:00:00-05:00");
+    assert.equal(body.start.timeZone, "America/New_York");
+    assert.deepEqual(body.recurrence, ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE"]);
+    assert.equal(body.description, "- Prepare\n- Rest");
+    assert.throws(() => routineEvent({ ...routine, days: [] }, "2027-01-05", "UTC"), /invalid/);
+    assert.throws(() => routineEvent(routine, "2027-02-31", "UTC"), /valid start date/);
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
+
+test("planner validates daily limits, unique choices, and checklist progress", () => {
+  const data = emptyPlanner();
+  data.routines.push({ id: "r", name: "Morning", start: "08:00", end: "09:00", days: [1, 2], steps: ["Eat"], progress: { date: "2027-01-05", checked: [0] } });
+  data.daily = { date: "2027-01-05", tasks: [{ listId: "a", taskId: "1" }] };
+  assert.equal(validatePlanner(data), data);
+  const invalid = structuredClone(data);
+  invalid.daily.tasks.push({ listId: "a", taskId: "1" });
+  assert.throws(() => validatePlanner(invalid), /priorities/);
+  invalid.daily.tasks = Array.from({ length: 4 }, (_, i) => ({ listId: "a", taskId: String(i) }));
+  assert.throws(() => validatePlanner(invalid), /priorities/);
+  invalid.daily = null;
+  invalid.routines[0].progress.checked = [1];
+  assert.throws(() => validatePlanner(invalid), /invalid format/);
+});
+
+test("local test calendar expands recurring routines and edits or deletes individual occurrences", async () => {
+  const previous = process.env.TZ;
+  process.env.TZ = "UTC";
+  try {
+    const client = new LocalTestClient(memoryStorage());
+    const routine = { id: "r", name: "Routine", start: "09:00", end: "10:00", days: [1, 3], steps: [], progress: null };
+    await client.event("create", null, routineEvent(routine, "2027-01-04", "UTC"));
+    const start = new Date(2027, 0, 4), end = new Date(2027, 0, 11);
+    const events = await client.loadEvents(start, end);
+    assert.equal(events.length, 2);
+    assert.ok(events.every((event) => event.recurringEventId));
+    await client.event("edit", events[0].id, { summary: "Moved", start: { dateTime: "2027-01-12T09:00:00Z" }, end: { dateTime: "2027-01-12T10:00:00Z" } });
+    await client.event("delete", events[1].id);
+    assert.equal((await client.loadEvents(start, end)).length, 0);
+    const moved = await client.loadEvents(new Date(2027, 0, 11), new Date(2027, 0, 18));
+    assert.equal(moved.filter((event) => event.summary === "Moved").length, 1);
+    assert.equal(moved.length, 3);
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
+
+test("bulk recurring deletion handles selected occurrences and complete series across dates", async () => {
+  const previous = process.env.TZ;
+  process.env.TZ = "UTC";
+  try {
+    const client = new LocalTestClient(memoryStorage());
+    const routine = { id: "r", name: "Routine", start: "09:00", end: "10:00", days: [1, 3], steps: [], progress: null };
+    await client.event("create", null, routineEvent(routine, "2027-01-04", "UTC"));
+    await client.event("create", null, routineEvent({ ...routine, name: "Other" }, "2027-01-04", "UTC"));
+    const start = new Date(2027, 0, 4), end = new Date(2027, 0, 11);
+    const events = await client.loadEvents(start, end);
+    const selected = events.filter((event) => event.summary === "Routine");
+    const deleted = [];
+    assert.equal(await deleteRecurringEvents(client, selected, "occurrences", (id) => deleted.push(id)), 2);
+    assert.deepEqual(deleted, selected.map((event) => event.id));
+    assert.equal((await client.loadEvents(start, end)).length, 2);
+    const future = await client.loadEvents(new Date(2027, 0, 11), new Date(2027, 0, 18));
+    assert.equal(future.filter((event) => event.summary === "Routine").length, 2);
+    const series = future.filter((event) => event.summary === "Other");
+    await client.event("edit", series[0].id, { summary: "Moved", start: { dateTime: "2027-01-12T09:00:00Z" }, end: { dateTime: "2027-01-12T10:00:00Z" } });
+    assert.deepEqual(recurringDeletionTargets(series, "series"), [series[0].recurringEventId]);
+    assert.equal(await deleteRecurringEvents(client, series, "series", () => {}), 1);
+    assert.equal((await client.loadEvents(start, end)).length, 0);
+    assert.equal((await client.loadEvents(new Date(2027, 0, 11), new Date(2027, 0, 18))).filter((event) => event.summary === "Other" || event.summary === "Moved").length, 0);
+    assert.throws(() => recurringDeletionTargets([{ id: "not-recurring" }], "series"), /recurring occurrence/);
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
+
+test("bulk recurring deletion stops on failure and reports confirmed progress", async () => {
+  const selected = [{ id: "one", recurringEventId: "a" }, { id: "two", recurringEventId: "b" }, { id: "three", recurringEventId: "c" }];
+  const calls = [], deleted = [];
+  const client = { async event(action, id) { calls.push(id); if (id === "two") throw new Error("offline"); } };
+  await assert.rejects(deleteRecurringEvents(client, selected, "occurrences", (id) => deleted.push(id)), /1 of 3 occurrences deleted.*may have succeeded.*offline/);
+  assert.deepEqual(calls, ["one", "two"]);
+  assert.deepEqual(deleted, ["one"]);
+  const auth = new GoogleAuthorizationError("expired", client);
+  await assert.rejects(deleteRecurringEvents({ async event() { throw auth; } }, selected, "series", () => {}), (error) => error === auth);
+});
+
+test("bulk recurring deletion sends one DELETE per series to Google Calendar", async () => {
+  const calls = [];
+  const client = new GoogleClient("token", 3600, async (url, options) => {
+    calls.push({ url, method: options.method });
+    return new Response(null, { status: 204 });
+  });
+  const selected = [{ id: "one", recurringEventId: "series/a" }, { id: "two", recurringEventId: "series/a" }, { id: "three", recurringEventId: "series-b" }];
+  assert.equal(await deleteRecurringEvents(client, selected, "series", () => {}), 2);
+  assert.deepEqual(calls.map(({ method }) => method), ["DELETE", "DELETE"]);
+  assert.match(calls[0].url, /\/events\/series%2Fa$/);
+  assert.match(calls[1].url, /\/events\/series-b$/);
+});
+
+test("local test client persists task and event changes separately without Google requests", async () => {
+  const storage = memoryStorage();
+  storage.setItem("jarvis-food-pending-real-account", "untouched");
+  const client = new LocalTestClient(storage);
+  const [list] = await client.loadTasks();
+  await client.task("create", list.id, null, { title: "Test task" });
+  const task = (await client.loadTasks())[0].tasks[0];
+  await client.task("complete", list.id, task.id, { status: "completed" });
+  assert.equal((await new LocalTestClient(storage).loadTasks())[0].tasks[0].status, "completed");
+  await client.event("create", null, { summary: "Test event", start: { date: "2027-01-01" }, end: { date: "2027-01-02" } });
+  const [event] = await client.loadEvents();
+  await client.event("edit", event.id, { summary: "Edited" });
+  assert.equal((await new LocalTestClient(storage).loadEvents())[0].summary, "Edited");
+  await client.event("delete", event.id);
+  assert.deepEqual(await client.loadEvents(), []);
+  await assert.rejects(client.request("https://www.googleapis.com/unexpected"), /not available/);
+  assert.equal(storage.getItem("jarvis-food-pending-real-account"), "untouched");
+});
+
+test("local test snapshots persist and reject conflicting or invalid data", async () => {
+  const storage = memoryStorage();
+  const repo = new LocalSnapshotRepository(storage, "finances", () => emptyFinances(2027), validateFinances);
+  const base = (await repo.read()).data;
+  const updated = structuredClone(base);
+  updated.budget.income = 1234;
+  await repo.syncSnapshot(base, updated);
+  assert.deepEqual((await new LocalSnapshotRepository(storage, "finances", () => emptyFinances(2027), validateFinances).read()).data, updated);
+  const stale = structuredClone(base);
+  stale.budget.income = 99;
+  await assert.rejects(repo.syncSnapshot(base, stale), /changed in another tab/);
+  await assert.rejects(repo.syncSnapshot(updated, { version: 2 }), /invalid format/);
+  assert.deepEqual((await repo.read()).data, updated);
+});
 
 test("horizontal resize keeps the opposite edge fixed and stays inside the grid", () => {
   assert.deepEqual(resizeColumns(4, 6, 2, "w"), { start: 6, width: 4 });
@@ -216,6 +371,20 @@ function driveMock() {
     },
   };
 }
+
+test("planner Drive sync stores a private snapshot and refuses conflicting edits", async () => {
+  const drive = driveMock();
+  const repo = new DrivePlannerRepository(drive.client);
+  const base = emptyPlanner();
+  const local = structuredClone(base);
+  local.daily = { date: "2027-01-05", tasks: [{ listId: "list", taskId: "task" }] };
+  await repo.syncSnapshot(base, local);
+  assert.match(drive.calls.find((call) => call.options.method === "POST").options.body, /"name":"jarvis-planner-data\.json","parents":\["appDataFolder"\]/);
+  assert.deepEqual((await repo.read()).data, local);
+  const other = structuredClone(base);
+  other.daily = { date: "2027-01-05", tasks: [{ listId: "list", taskId: "other" }] };
+  await assert.rejects(repo.syncSnapshot(base, other), /Pending local changes were retained/);
+});
 
 test("fitness workouts support exercises and independently editable sets without mutating the original", () => {
   const original = emptyFitness();
@@ -425,6 +594,25 @@ test("five-year plans accept legacy goals and persist validated completed tasks"
     invalid.plan[0].tasks = [task];
     assert.throws(() => validateFinances(invalid), /invalid five-year plan/);
   }
+});
+
+test("five-year text preserves existing goals, targets and task states without reviving removed tasks", () => {
+  const data = emptyFinances(2027);
+  assert.equal(fiveYearPlanText(data), "");
+  data.plan[0].goal = "Legacy goal";
+  data.plan[0].target = 5000.25;
+  data.plan[1].tasks = [{ text: "Finished", completed: true }, { text: "Next", completed: false }];
+  data.plan[2].goal = "Removed";
+  data.plan[2].tasks = [];
+  assert.equal(fiveYearPlanText(data), "2027 (target: 5000.25)\n[ ] Legacy goal\n2028\n[x] Finished\n[ ] Next");
+  const originalPlan = structuredClone(data.plan);
+  data.planText = "My new plan\nAnother line";
+  assert.equal(fiveYearPlanText(validateFinances(data)), data.planText);
+  assert.deepEqual(data.plan, originalPlan);
+  data.planText = "";
+  assert.equal(fiveYearPlanText(validateFinances(data)), "");
+  data.planText = 123;
+  assert.throws(() => validateFinances(data), /invalid format/);
 });
 
 test("Google pagination and task writes use correct API parameters", async () => {

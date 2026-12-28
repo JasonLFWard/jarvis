@@ -5,10 +5,38 @@ Google Tasks and the primary Google Calendar, and stores recipes, weekly meals,
 and shopping items in each user's private Google Drive app-data folder. Recipes
 can be entered manually or imported from supported links.
 
+See [Design principles](DESIGN_PRINCIPLES.md) before changing the interface.
+
 ## Run and test locally before pushing
 
 The published app is the static site, not the legacy Flask app. These steps use
 PowerShell on Windows.
+
+For an automated test run and isolated preview, install the tools in step 1,
+then run:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\run-local.ps1
+```
+
+The script runs the static tests, shows a Git change summary, opens the preview,
+and removes its temporary files when you press Enter. It does not stage, commit,
+or push changes. Use `-Port 8001` to choose another port or `-NoBrowser` to open
+the printed URL yourself. The preview displays the current Git commit and marks
+uncommitted changes; restart the script after making changes to refresh the
+preview and version. This identifier does not uniquely identify different
+uncommitted edits. Connected testing still requires the Google setup and manual
+checks in step 4. The manual steps below remain available.
+
+On localhost, **Try local testing mode** opens the dashboard without Google
+sign-in. Tasks, events, routines, priorities, food, finances, fitness, and layout changes are kept
+separately in this browser for that origin; they are not sent to Google.
+Submitted planner, food, finance, and fitness changes are stored locally
+immediately and the sync controls move them into local test storage. Unsubmitted forms are not
+saved. Clearing site data removes test data, and different ports have separate
+storage. Recipe-link imports still contact the external recipe service. Exit
+testing mode to return to sign-in. Test mode is not shown on the published site.
+The manually created preview below does not include Git revision information.
 
 1. Install [Node.js](https://nodejs.org/) 20 or newer, Python 3 with the Windows
    Python launcher (`py`), and Git. Open PowerShell in the repository folder and
@@ -120,10 +148,10 @@ permissions. Public use may require Google OAuth verification. The app can
 create, edit, complete, reopen, and delete tasks, and create, edit, and delete
 primary-calendar events.
 
-Use the checkboxes to complete or delete multiple selected tasks. The arrows
-above the calendar move to the previous or next displayed period. The calendar
-uses the full dashboard width by default; existing customized layouts are retained. Right-click a
-day (or use its **Add event** control) to create a timed or all-day event.
+Use the checkboxes to reveal controls for completing or deleting multiple tasks. The labeled
+arrows below the calendar move to the previous or next displayed period. Default
+sections fill the available width; existing customized layouts are retained. Right-click a
+day (or use the **+** button at its bottom right) to create a timed or all-day event.
 **Customize homepage** lets you move sections by dragging their titles or using
 the move buttons. Drag a section's edges or corners to resize it; widths snap
 to the grid, and shorter sections scroll. Moving sections reflows their grid
@@ -141,14 +169,57 @@ whether a task repeats; check Google Tasks for that information. Events open in
 a dialog with native date and time controls (their appearance depends on the
 browser and device). Timed events use the device's local time zone; unchanged
 event times retain their original instant. All-day end dates are exclusive. The next-task
-suggestion uses task dates and list order, not availability or priorities.
+suggestion uses today's selected priorities first, then task dates and list
+order; it does not consider availability.
+
+## Routines and daily priorities
+
+Create a routine with a name, start and end times, selected weekdays, and
+optional checklist steps. An end time earlier than the start is on the next
+day. Checkmarks apply to the device's current local date; editing the steps
+resets that day's checkmarks. The routine's selected days describe its schedule;
+the checklist remains available on other days too.
+
+**Export to calendar** creates a new weekly recurring series on the selected
+days, starting on or after the chosen date, using the device's time zone.
+There is no automatic end date. Each export creates another series, so check the
+calendar before retrying an uncertain export. Calendar events are independent:
+editing or deleting the routine does not update or remove exported events.
+In the Calendar section, select an event to edit or delete it. Select recurring
+occurrences across dates to reveal bulk deletion options, review the selection,
+and delete either those occurrences or their entire series. Bulk deletion applies
+only to recurring events, even when non-recurring events are selected. The
+selection persists while navigating dates but clears on reload or sign-out. Deleting
+an entire series removes its past and future occurrences, including edited
+occurrences; it does not delete the routine template. This also works for other
+recurring events, not just routines exported by Jarvis. Local testing mode simulates weekly
+occurrences using the device's current time zone; it is not a full Calendar
+simulation.
+
+Under **Next task to focus on**, choose up to three existing open tasks for the
+current local date. The first unfinished choice becomes the focus suggestion;
+if none is available, the usual date-based suggestion remains. Completed choices
+stay visible for that day. Unavailable or deleted tasks remain listed until
+removed. The next day starts with an empty list; saving new choices replaces
+the previous day's list.
+
+Routines, today's checklist states, and priorities are saved locally and batched
+to the signed-in account's private Google Drive app-data folder, separately from
+tasks and calendar events. Use **Sync now** to sync sooner. Pending changes
+survive sign-out in the same browser and origin; clearing site data removes
+them. Unsubmitted forms are not saved. Sync stops on a conflicting Drive copy;
+export pending changes under **Sync options** before discarding them. Avoid
+simultaneous edits in multiple tabs or devices because Drive writes are not
+atomic conditional updates. The planner file is limited to 1 MB.
 
 ## Finances
 
-The income, expenses and debt buttons open their respective editors; the summary
-remains visible. The five-year plan supports multiple written tasks per year.
-Check completed tasks and save the plan to retain changes. Existing yearly goals
-appear as tasks, and existing monetary targets remain editable. Finance changes
+Select the income, budget vs actual, or total debt summary to open its editor.
+Budget and debt totals are calculated from categories and individual debts;
+monthly remaining is income minus actual expenses. The summary remains visible.
+The five-year plan is a single editable text box. Existing
+yearly goals, targets and task completion states appear as text; the original
+structured plan is retained in the saved data. Finance changes
 are saved locally and synced to the account's private Drive app-data folder.
 Unsubmitted edits are not synced.
 
@@ -206,11 +277,12 @@ Drive starts empty. The old GitHub token is removed from this tab's session
 storage when the updated app opens. Revoke any token you no longer need in
 GitHub settings.
 
-Save all three meal selections for a day together with **Save day**. Adding or
+Save all three meal selections for a day together with the floppy disk icon
+(**Save day**). Adding or
 replacing a meal copies its ingredient lines to the shopping list.
 Saving an unchanged slot does not add them again. Ingredients are not combined,
 and deleting a meal or recipe does not remove shopping items. Deleting a recipe
-removes it from meal slots. A day with saved meals shows **Reset**; select it to
+removes it from meal slots. A day with saved meals shows a pencil; select it to
 edit the day without deleting its saved meals.
 
 ### Import recipes
