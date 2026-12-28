@@ -142,6 +142,28 @@ browser and device). Timed events use the device's local time zone; unchanged
 event times retain their original instant. All-day end dates are exclusive. The next-task
 suggestion uses task dates and list order, not availability or priorities.
 
+## Fitness
+
+Create workouts, add exercises and add individual sets. Each set can contain
+reps, weight in pounds or kilograms, duration in seconds, and notes. Edit or
+delete workouts, exercises and sets from the Fitness section.
+
+**Schedule** creates a timed event on the primary Google Calendar, using the
+workout's name and the device's local time zone. Multiple events can be
+created for one workout. Events are independent copies: change or delete them
+in Calendar, and later edits or deletion of a workout do not change events.
+Exercise and set details are not copied to the event.
+
+Fitness data is stored in the signed-in account's private Google Drive
+app-data folder. Submitted changes are saved in this browser and synced about
+every two minutes, or sooner with **Sync now**. Pending changes survive sign-out
+in the same browser and origin, but clearing site data removes them. Unsubmitted
+forms are not saved. If the Drive copy changed, sync stops and keeps pending
+changes; export them before discarding and refreshing. Avoid concurrent saves
+on multiple tabs or devices: Drive writes are not atomic conditional updates.
+The fitness file is limited to 1 MB. This app-data folder is not a backup and
+is deleted when the app's Drive data is removed.
+
 ## Food sync
 
 Food data syncs automatically to the signed-in user's Google Drive app-data

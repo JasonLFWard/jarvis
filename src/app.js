@@ -3,6 +3,7 @@ import { CLIENT_ID, GoogleAuthorizationError, GoogleClient, SCOPES, addDays, cal
 import { importRecipe } from "./recipe-import.js";
 import { resizeColumns } from "./layout.js";
 import { DriveFinancesRepository, emptyFinances, validateFinances } from "./finances.js";
+import { DriveFitnessRepository, applyFitnessChange, validateFitness } from "./fitness.js";
 
 const $ = (selector) => document.querySelector(selector);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -17,6 +18,7 @@ const THEME_KEY = "jarvis-theme";
 const state = {
   google: null, foodRepo: null, food: null, sha: null, foodBusy: false, foodDirty: false, expiryTimer: null,
   financeRepo: null, financeSha: null, financeBusy: false, pendingFinances: null, financeBase: null,
+  fitnessRepo: null, fitness: null, fitnessSha: null, fitnessBusy: false, fitnessDirty: false, fitnessKey: null, pendingFitness: null,
   lists: [], events: [], todayEvents: [], view: "week", selected: today(), week: monday(today()), choice: null, foodFeedback: null,
   foodKey: null, layoutKey: null, financesKey: null, finances: null, pendingFood: null, editingDays: new Set(), customizing: false,
 };
@@ -78,10 +80,13 @@ function fail(error, target = null) {
 
 function disconnectGoogle() {
   if ($("#event-dialog").open) $("#event-dialog").close();
+  if ($("#fitness-dialog").open) $("#fitness-dialog").close();
   clearTimeout(state.expiryTimer);
   sessionStorage.removeItem(SESSION_KEY);
   state.google = null; state.foodRepo = null; state.food = null; state.sha = null;
   state.financeRepo = null; state.financeSha = null; state.pendingFinances = null; state.financeBusy = false; state.financeBase = null;
+  state.fitnessRepo = null; state.fitness = null; state.fitnessSha = null; state.fitnessBusy = false;
+  state.fitnessDirty = false; state.fitnessKey = null; state.pendingFitness = null;
   state.foodDirty = false; state.foodBusy = false; state.choice = null;
   state.foodKey = null; state.pendingFood = null; state.editingDays.clear();
   state.layoutKey = null;
@@ -98,6 +103,9 @@ function disconnectGoogle() {
   $("#food-status").textContent = "Loading food data...";
   $("#finances-content").textContent = "Connect Google to manage finances.";
   $("#finance-status").textContent = "Connect Google to manage finances.";
+  $("#fitness-content").textContent = "Connect Google to manage workouts.";
+  $("#fitness-content").inert = false;
+  $("#fitness-status").textContent = "Connect Google to manage workouts.";
   $("#dashboard").hidden = true;
   $("#login").hidden = false;
 }
@@ -108,11 +116,12 @@ async function connectGoogle(token, expiresAt) {
   state.google = new GoogleClient(token, remaining / 1000);
   state.foodRepo = new DriveFoodRepository(state.google);
   state.financeRepo = new DriveFinancesRepository(state.google);
+  state.fitnessRepo = new DriveFitnessRepository(state.google);
   state.expiryTimer = setTimeout(() => {
-    const dirty = state.foodDirty;
+    const dirty = state.foodDirty || state.fitnessDirty;
     try {
       disconnectGoogle();
-      notice(dirty ? "Google authorization expired. Unsaved food form changes were discarded; connect again." : "Google authorization expired. Connect again.", true);
+      notice(dirty ? "Google authorization expired. Unsaved food or fitness form changes were discarded; connect again." : "Google authorization expired. Connect again.", true);
     } catch (error) { fail(error); }
   }, remaining);
   $("#login").hidden = true;
@@ -129,6 +138,11 @@ async function initializeFood(client) {
   state.foodKey = `jarvis-food-pending-${about.user.permissionId}`;
   state.layoutKey = `jarvis-layout-${about.user.permissionId}`;
   restoreLayout();
+  initializeFitness(about.user.permissionId).catch((error) => {
+    if (state.google !== client) return;
+    $("#fitness-status").textContent = "Fitness data could not be loaded. Refresh to retry.";
+    fail(error, $("#fitness-status"));
+  });
   initializeFinances(about.user.permissionId);
   await loadFinances();
   const stored = localStorage.getItem(state.foodKey);
@@ -345,6 +359,172 @@ function requireText(value, label, max) {
   const result = String(value || "").trim();
   if (!result || result.length > max) throw new Error(`${label} is required and must be at most ${max} characters.`);
   return result;
+}
+
+async function initializeFitness(permissionId) {
+  state.fitnessKey = `jarvis-fitness-pending-${permissionId}`;
+  const stored = localStorage.getItem(state.fitnessKey);
+  if (stored) {
+    const pending = JSON.parse(stored);
+    validateFitness(pending.base);
+    validateFitness(pending.data);
+    state.pendingFitness = pending;
+    state.fitness = pending.data;
+    renderFitness();
+    $("#fitness-status").textContent = "Local changes await Google Drive sync.";
+  } else {
+    await loadFitness();
+  }
+}
+
+async function loadFitness({ force = false } = {}) {
+  if (!state.fitnessRepo || state.fitnessBusy) return;
+  if (state.pendingFitness) throw new Error("Sync or export and discard pending fitness changes before refreshing.");
+  if ($("#fitness-dialog").open) return;
+  const repo = state.fitnessRepo;
+  state.fitnessBusy = true;
+  $("#fitness-content").inert = true;
+  try {
+    const result = await repo.read();
+    if (state.fitnessRepo !== repo) return;
+    if (force || state.fitness === null || result.sha !== state.fitnessSha) {
+      state.fitness = result.data;
+      state.fitnessSha = result.sha;
+      renderFitness();
+    }
+    $("#fitness-status").textContent = "Private Google Drive sync is current.";
+  } catch (error) {
+    if (state.fitnessRepo === repo) $("#fitness-status").textContent = "Fitness sync failed. Refresh to retry.";
+    throw error;
+  } finally {
+    if (state.fitnessRepo === repo) {
+      state.fitnessBusy = false;
+      $("#fitness-content").inert = false;
+    }
+  }
+}
+
+function saveFitness(change) {
+  if (!state.fitnessRepo || !state.fitnessKey || !state.fitness) throw new Error("Fitness data is not ready. Refresh and try again.");
+  if (state.fitnessBusy) throw new Error("Fitness sync is in progress. Try again.");
+  if (localStorage.getItem(state.fitnessKey) !== (state.pendingFitness ? JSON.stringify(state.pendingFitness) : null)) {
+    throw new Error("Fitness changes in another tab differ from this page. Reload this tab before saving.");
+  }
+  const data = applyFitnessChange(state.fitness, change);
+  if (new TextEncoder().encode(JSON.stringify(data)).length > 1_000_000) throw new Error("Fitness data exceeds 1 MB; nothing was saved.");
+  const pending = { base: state.pendingFitness?.base || state.fitness, data };
+  localStorage.setItem(state.fitnessKey, JSON.stringify(pending));
+  state.pendingFitness = pending;
+  state.fitness = data;
+  state.fitnessDirty = false;
+  renderFitness();
+  $("#fitness-status").textContent = "Saved locally; waiting to sync to Google Drive.";
+}
+
+async function syncFitness() {
+  if (!state.fitnessRepo || !state.fitnessKey || !state.pendingFitness || state.fitnessBusy) return;
+  const repo = state.fitnessRepo, key = state.fitnessKey, pending = state.pendingFitness;
+  const serialized = JSON.stringify(pending);
+  if (localStorage.getItem(key) !== serialized) throw new Error("Fitness changes in another tab differ from this page. Reload before syncing.");
+  state.fitnessBusy = true;
+  $("#fitness-status").textContent = "Syncing fitness changes to Google Drive...";
+  try {
+    const result = await repo.syncSnapshot(pending.base, pending.data);
+    if (localStorage.getItem(key) !== serialized) throw new Error("Fitness changes were modified in another tab during sync. Reload to review them.");
+    localStorage.removeItem(key);
+    if (state.fitnessRepo === repo) {
+      state.pendingFitness = null;
+      state.fitnessSha = result.sha;
+      $("#fitness-status").textContent = "Private Google Drive sync is current.";
+      $("#fitness .food-status > .local-notice")?.remove();
+    }
+  } catch (error) {
+    if (state.fitnessRepo === repo) $("#fitness-status").textContent = "Fitness sync failed; local changes are retained. Use Sync now to retry.";
+    throw error;
+  } finally {
+    if (state.fitnessRepo === repo) state.fitnessBusy = false;
+  }
+}
+
+function renderFitness() {
+  const workouts = state.fitness.workouts.map((workout) => {
+    const workoutId = attr(workout.id);
+    const exercises = workout.exercises.map((exercise) => {
+      const exerciseId = attr(exercise.id);
+      const ids = `data-workout="${workoutId}" data-exercise="${exerciseId}"`;
+      const sets = exercise.sets.map((set, index) => {
+        const parts = [
+          set.reps !== null ? `${set.reps} reps` : "",
+          set.weight !== null ? `${set.weight} ${set.unit}` : "",
+          set.duration !== null ? `${set.duration} sec` : "",
+        ].filter(Boolean);
+        return `<li><strong>Set ${index + 1}</strong>${parts.length ? ` · ${esc(parts.join(" · "))}` : ""}
+          ${set.notes ? `<div class="small fitness-notes">${esc(set.notes)}</div>` : ""}
+          <div class="task-actions"><button data-action="fitness-set-edit" ${ids} data-id="${attr(set.id)}">Edit set</button>
+          <button class="danger" data-action="fitness-set-delete" ${ids} data-id="${attr(set.id)}" aria-label="Delete set ${index + 1} of ${attr(exercise.name)}">Delete set</button></div></li>`;
+      }).join("");
+      return `<div class="fitness-exercise"><h3>${esc(exercise.name)}</h3><div class="toolbar">
+        <button data-action="fitness-set-add" ${ids}>Add set</button>
+        <button data-action="fitness-exercise-edit" ${ids}>Edit exercise</button>
+        <button class="danger" data-action="fitness-exercise-delete" ${ids}>Delete exercise</button></div>
+        <ul class="fitness-sets">${sets || '<li class="muted small">No sets yet.</li>'}</ul></div>`;
+    }).join("");
+    return `<div class="food-panel"><h3>${esc(workout.name)}</h3><div class="toolbar">
+      <button data-action="fitness-workout-schedule" data-workout="${workoutId}">Schedule</button>
+      <button data-action="fitness-exercise-add" data-workout="${workoutId}">Add exercise</button>
+      <button data-action="fitness-workout-edit" data-workout="${workoutId}">Edit workout</button>
+      <button class="danger" data-action="fitness-workout-delete" data-workout="${workoutId}">Delete workout</button></div>
+      ${exercises || '<p class="muted small">No exercises yet.</p>'}</div>`;
+  }).join("");
+  $("#fitness-content").innerHTML = `<p class="section-intro">Create workouts, add exercises and track individual sets.</p>
+    <p class="small muted">Scheduling creates a separate Google Calendar event. Edit or delete that event in Calendar; later workout changes do not update it.</p>
+    <button data-action="fitness-workout-add">Add workout</button>
+    <div class="fitness-workouts">${workouts || '<p class="muted">No workouts yet.</p>'}</div>`;
+}
+
+function fitnessItems(workoutId, exerciseId, setId) {
+  if (!state.fitness) throw new Error("Fitness data is not ready.");
+  const workout = state.fitness.workouts.find((item) => item.id === workoutId);
+  if (!workout) throw new Error("Workout not found. Refresh fitness data.");
+  const exercise = exerciseId ? workout.exercises.find((item) => item.id === exerciseId) : null;
+  if (exerciseId && !exercise) throw new Error("Exercise not found. Refresh fitness data.");
+  const set = setId ? exercise?.sets.find((item) => item.id === setId) : null;
+  if (setId && !set) throw new Error("Set not found. Refresh fitness data.");
+  return { workout, exercise, set };
+}
+
+function openFitnessDialog(action, button) {
+  if (!state.fitness) throw new Error("Fitness data is not ready.");
+  const { workout: workoutId = "", exercise: exerciseId = "", id: setId = "" } = button.dataset;
+  const { workout, exercise, set } = workoutId ? fitnessItems(workoutId, exerciseId, setId) : {};
+  const ids = `data-workout="${attr(workoutId)}" data-exercise="${attr(exerciseId)}" data-id="${attr(setId)}"`;
+  let title, fields;
+  if (action === "workout-add" || action === "workout-edit") {
+    title = action === "workout-add" ? "Add workout" : "Edit workout";
+    fields = `<label>Workout name <input name="name" maxlength="200" value="${attr(workout?.name || "")}" required></label>`;
+  } else if (action === "exercise-add" || action === "exercise-edit") {
+    title = action === "exercise-add" ? "Add exercise" : "Edit exercise";
+    fields = `<label>Exercise name <input name="name" maxlength="200" value="${attr(exercise?.name || "")}" required></label>`;
+  } else if (action === "set-add" || action === "set-edit") {
+    title = action === "set-add" ? "Add set" : "Edit set";
+    fields = `<p class="small muted">Enter at least one measurement or note.</p>
+      <label>Reps <input name="reps" type="number" min="0" max="1000000" step="1" value="${attr(set?.reps ?? "")}"></label>
+      <label>Weight <input name="weight" type="number" min="0" max="1000000" step="any" value="${attr(set?.weight ?? "")}"></label>
+      <label>Weight unit <select name="unit"><option value="lb"${set?.unit !== "kg" ? " selected" : ""}>lb</option><option value="kg"${set?.unit === "kg" ? " selected" : ""}>kg</option></select></label>
+      <label>Duration (seconds) <input name="duration" type="number" min="0" max="1000000" step="1" value="${attr(set?.duration ?? "")}"></label>
+      <label>Notes <textarea name="notes" maxlength="2000" rows="3">${esc(set?.notes || "")}</textarea></label>`;
+  } else if (action === "workout-schedule") {
+    title = `Schedule ${workout.name}`;
+    const day = localDate(today());
+    fields = `<label>Start <input name="start" type="datetime-local" value="${day}T09:00" required></label>
+      <label>End <input name="end" type="datetime-local" value="${day}T10:00" required></label>
+      <p class="small muted">Creates a separate event on your primary Google Calendar in your local time zone.</p>`;
+  } else throw new Error("Unknown fitness action.");
+  $("#fitness-dialog-title").textContent = title;
+  $("#fitness-dialog-body").innerHTML = `<form data-form="fitness-${action}" ${ids}>${fields}<button class="primary">${action === "workout-schedule" ? "Add to Google Calendar" : "Save"}</button></form>`;
+  state.fitnessDirty = false;
+  $("#fitness-dialog").showModal();
+  $("#fitness-dialog-body input, #fitness-dialog-body textarea").focus();
 }
 
 function eventDisplay(event) {
@@ -645,7 +825,55 @@ function savedRecipe(values, id, attribution) {
 async function handleSubmit(form) {
   const values = formValues(form);
   const action = form.dataset.form;
-  if (action === "finance-budget") {
+  if (action === "fitness-workout-schedule") {
+    const { workout } = fitnessItems(form.dataset.workout);
+    const start = localDateTimeOffset(values.start);
+    const end = localDateTimeOffset(values.end);
+    const body = { summary: `Workout: ${workout.name}`, ...eventTimes(start, end, false) };
+    const client = state.google;
+    if (!client) throw new Error("Connect Google first.");
+    $("#fitness-dialog").inert = true;
+    try {
+      try {
+        await client.event("create", null, body);
+      } catch (error) {
+        if (error instanceof GoogleAuthorizationError) throw error;
+        throw new Error("Could not confirm the workout was added. Check Google Calendar before trying again.");
+      }
+      if (state.google !== client) return;
+      state.fitnessDirty = false;
+      $("#fitness-dialog").close();
+      try {
+        await loadGoogle();
+      } catch (error) {
+        if (error instanceof GoogleAuthorizationError) {
+          throw new GoogleAuthorizationError("Workout was added to Google Calendar, but Google authorization expired. Reconnect; do not schedule it again.", client);
+        }
+        throw new Error("Workout was added to Google Calendar, but the dashboard could not refresh. Do not schedule it again; refresh the page.");
+      }
+      localStatus($("#fitness"), "Workout added to Google Calendar.");
+    } finally { $("#fitness-dialog").inert = false; }
+  } else if (action.startsWith("fitness-") && form.closest("#fitness-dialog")) {
+    const type = action.slice("fitness-".length);
+    const change = { type, workoutId: form.dataset.workout, exerciseId: form.dataset.exercise, setId: form.dataset.id };
+    if (type === "workout-add") change.workout = { id: crypto.randomUUID(), name: requireText(values.name, "Workout name", 200), exercises: [] };
+    else if (type === "workout-edit" || type === "exercise-edit") change.name = requireText(values.name, type === "workout-edit" ? "Workout name" : "Exercise name", 200);
+    else if (type === "exercise-add") change.exercise = { id: crypto.randomUUID(), name: requireText(values.name, "Exercise name", 200), sets: [] };
+    else if (type === "set-add" || type === "set-edit") {
+      const numeric = (value) => value === "" ? null : Number(value);
+      change.set = {
+        id: type === "set-add" ? crypto.randomUUID() : form.dataset.id,
+        reps: numeric(values.reps), weight: numeric(values.weight), unit: values.unit,
+        duration: numeric(values.duration), notes: String(values.notes || "").trim(),
+      };
+      if (change.set.reps === null && change.set.weight === null && change.set.duration === null && !change.set.notes) {
+        throw new Error("Enter at least one measurement or note for the set.");
+      }
+    } else throw new Error("Unknown fitness form.");
+    saveFitness(change);
+    $("#fitness-dialog").close();
+    $("#fitness-content [data-action='fitness-workout-add']").focus();
+  } else if (action === "finance-budget") {
     state.finances.budget.month = requireText(values.month, "Budget month", 7);
     state.finances.budget.income = nonnegativeNumber(values.income, "Monthly income");
     saveFinances();
@@ -732,6 +960,42 @@ async function handleAction(button) {
     const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     localStorage.setItem(THEME_KEY, theme);
     applyTheme(theme);
+  } else if (action === "fitness-sync") {
+    await syncFitness();
+  } else if (action === "fitness-refresh") {
+    if (!state.fitnessRepo) throw new Error("Connect Google first.");
+    if ($("#fitness-dialog").open) throw new Error("Close the fitness editor before refreshing.");
+    await loadFitness({ force: true });
+  } else if (action === "fitness-export") {
+    if (!state.pendingFitness) throw new Error("There are no pending fitness changes to export.");
+    const url = URL.createObjectURL(new Blob([JSON.stringify(state.pendingFitness.data, null, 2)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url; link.download = "jarvis-pending-fitness.json"; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } else if (action === "fitness-discard") {
+    if (!state.pendingFitness) throw new Error("There are no pending fitness changes to discard.");
+    if (state.fitnessBusy) throw new Error("Fitness sync is in progress. Try again.");
+    if ($("#fitness-dialog").open) throw new Error("Close the fitness editor before discarding changes.");
+    if (!confirm("Discard all pending local fitness changes? Export them first if you need a copy.")) return;
+    if (localStorage.getItem(state.fitnessKey) !== JSON.stringify(state.pendingFitness)) throw new Error("Fitness changes in another tab differ from this page. Reload before discarding.");
+    localStorage.removeItem(state.fitnessKey);
+    state.pendingFitness = null;
+    state.fitness = null;
+    $("#fitness-content").textContent = "Loading fitness data...";
+    await loadFitness({ force: true });
+  } else if (action === "fitness-dialog-close") {
+    if (state.fitnessDirty && !confirm("Discard unsaved fitness form changes?")) return;
+    state.fitnessDirty = false;
+    $("#fitness-dialog").close();
+  } else if (["fitness-workout-add", "fitness-workout-edit", "fitness-workout-schedule",
+    "fitness-exercise-add", "fitness-exercise-edit", "fitness-set-add", "fitness-set-edit"].includes(action)) {
+    openFitnessDialog(action.slice("fitness-".length), button);
+  } else if (["fitness-workout-delete", "fitness-exercise-delete", "fitness-set-delete"].includes(action)) {
+    const { workout, exercise, set } = fitnessItems(button.dataset.workout, button.dataset.exercise, button.dataset.id);
+    const label = action === "fitness-workout-delete" ? `workout "${workout.name}" and all its exercises` :
+      action === "fitness-exercise-delete" ? `exercise "${exercise.name}" and all its sets` : "this set";
+    if (!confirm(`Delete ${label}? Calendar events will not be changed.`)) return;
+    saveFitness({ type: action.slice("fitness-".length), workoutId: workout.id, exerciseId: exercise?.id, setId: set?.id });
   } else if (action === "finance-sync") {
     await syncFinances();
   } else if (action === "finance-refresh") {
@@ -751,7 +1015,7 @@ async function handleAction(button) {
     state.finances.debts = state.finances.debts.filter((debt) => debt.id !== id);
     saveFinances();
   } else if (action === "google-disconnect") {
-    if (state.foodDirty && !confirm("Discard unsaved food form changes and sign out?")) return;
+    if ((state.foodDirty || state.fitnessDirty) && !confirm("Discard unsaved food or fitness form changes and sign out?")) return;
     disconnectGoogle();
     notice("Signed out. Revoke access in your Google account if desired.");
   } else if (action === "food-sync") {
@@ -897,7 +1161,7 @@ async function handleAction(button) {
   }
 }
 
-const defaultWidths = { focus: 6, schedule: 6, tasks: 4, calendar: 8, food: 12, finances: 12 };
+const defaultWidths = { focus: 6, schedule: 6, tasks: 4, calendar: 8, food: 12, finances: 12, fitness: 12 };
 
 function clearSectionPlacement(section) {
   delete section.dataset.column;
@@ -954,9 +1218,11 @@ function restoreLayout() {
     return;
   }
   const layout = JSON.parse(raw);
-  if (Array.isArray(layout) && layout.length === Object.keys(defaultWidths).length - 1 &&
-      layout.every((item) => Object.hasOwn(defaultWidths, item?.id) && item.id !== "finances")) {
-    layout.push({ id: "finances", width: defaultWidths.finances, height: 0 });
+  if (Array.isArray(layout) && ["focus", "schedule", "tasks", "calendar", "food"].every((id) => layout.some((item) => item?.id === id)) &&
+      layout.every((item) => Object.hasOwn(defaultWidths, item?.id))) {
+    for (const id of ["finances", "fitness"]) {
+      if (!layout.some((item) => item?.id === id)) layout.push({ id, width: defaultWidths[id], height: 0 });
+    }
   }
   if (!Array.isArray(layout) || layout.length !== Object.keys(defaultWidths).length ||
       new Set(layout.map((item) => item?.id)).size !== layout.length ||
@@ -1242,6 +1508,12 @@ $("#homepage-grid").addEventListener("drop", (event) => {
 $("#homepage-grid").addEventListener("dragend", () => { draggedSection = null; });
 $("#food-content").addEventListener("input", () => { state.foodDirty = true; });
 $("#food-content").addEventListener("change", () => { state.foodDirty = true; });
+$("#fitness-dialog").addEventListener("input", () => { state.fitnessDirty = true; });
+$("#fitness-dialog").addEventListener("change", () => { state.fitnessDirty = true; });
+$("#fitness-dialog").addEventListener("cancel", (event) => {
+  if (event.currentTarget.inert || (state.fitnessDirty && !confirm("Discard unsaved fitness form changes?"))) event.preventDefault();
+});
+$("#fitness-dialog").addEventListener("close", () => { state.fitnessDirty = false; });
 
 try {
   const theme = localStorage.getItem(THEME_KEY);
@@ -1277,5 +1549,10 @@ setInterval(() => {
     syncFinances().catch((error) => fail(error, $("#finance-status")));
   } else if (!document.hidden && state.financeRepo) {
     loadFinances({ quiet: true }).catch((error) => fail(error, $("#finance-status")));
+  }
+  if (state.pendingFitness) {
+    syncFitness().catch((error) => fail(error, $("#fitness-status")));
+  } else if (!document.hidden && state.fitnessRepo && state.fitnessKey) {
+    loadFitness().catch((error) => fail(error, $("#fitness-status")));
   }
 }, 120000);

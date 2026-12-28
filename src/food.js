@@ -1,3 +1,5 @@
+import { DriveSnapshotRepository } from "./drive-snapshot.js";
+
 const FILE = "food-data.json";
 const SLOTS = new Set(["Breakfast", "Lunch", "Dinner"]);
 export const emptyFood = () => ({ version: 1, recipes: [], meals: [], shopping: [] });
@@ -146,68 +148,15 @@ export function applyFoodChange(original, change) {
   return validateFood(data);
 }
 
-export class DriveFoodRepository {
+export class DriveFoodRepository extends DriveSnapshotRepository {
   constructor(client) {
-    this.client = client;
-  }
-
-  async read() {
-    const params = new URLSearchParams({
-      spaces: "appDataFolder",
-      q: "name = 'jarvis-food-data.json' and trashed = false",
-      fields: "nextPageToken,files(id,version)",
-      pageSize: "2",
-    });
-    const result = await this.client.request(`https://www.googleapis.com/drive/v3/files?${params}`);
-    if (!Array.isArray(result.files)) throw new Error("Google Drive returned an invalid file list.");
-    if (result.nextPageToken || result.files.length > 1) {
-      throw new Error("Multiple Jarvis food files exist in Google Drive. Sync stopped to protect your data.");
-    }
-    if (!result.files.length) return { data: emptyFood(), sha: null, id: null };
-    const { id, version } = result.files[0];
-    if (typeof id !== "string" || typeof version !== "string") throw new Error("Google Drive returned invalid food file details.");
-    const data = await this.client.request(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media`);
-    return { data: validateFood(data), sha: version, id };
+    super(client, { filename: "jarvis-food-data.json", label: "Food", empty: emptyFood, validate: validateFood });
   }
 
   async change(change) {
     const current = await this.read();
     const data = applyFoodChange(current.data, change);
     return this.write(current, data);
-  }
-
-  async syncSnapshot(base, data) {
-    validateFood(base);
-    validateFood(data);
-    const current = await this.read();
-    if (JSON.stringify(current.data) === JSON.stringify(data)) return current;
-    if (JSON.stringify(current.data) !== JSON.stringify(base)) {
-      throw new Error("Food data changed on another device. Pending local changes were retained; resolve the conflict before syncing.");
-    }
-    return this.write(current, data);
-  }
-
-  async write(current, data) {
-    if (JSON.stringify(data) === JSON.stringify(current.data)) return current;
-    const content = JSON.stringify(data);
-    if (new TextEncoder().encode(content).length > 1_000_000) throw new Error("Food data exceeds 1 MB; nothing was saved.");
-    let response;
-    if (current.id) {
-      response = await this.client.request(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(current.id)}?uploadType=media&fields=id,version`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, body: content,
-      });
-    } else {
-      const boundary = `jarvis-${crypto.randomUUID()}`;
-      const metadata = JSON.stringify({ name: "jarvis-food-data.json", parents: ["appDataFolder"], mimeType: "application/json" });
-      const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${content}\r\n--${boundary}--\r\n`;
-      response = await this.client.request("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,version", {
-        method: "POST", headers: { "Content-Type": `multipart/related; boundary=${boundary}` }, body,
-      });
-    }
-    if (typeof response.id !== "string" || typeof response.version !== "string") {
-      throw new Error("Google Drive did not confirm the save. Refresh before retrying.");
-    }
-    return { data, sha: response.version, id: response.id };
   }
 }
 

@@ -5,6 +5,7 @@ import { GoogleAuthorizationError, GoogleClient, addDays, calendarWindow, eventT
 import { importRecipe } from "../src/recipe-import.js";
 import { resizeColumns } from "../src/layout.js";
 import { DriveFinancesRepository, emptyFinances, validateFinances } from "../src/finances.js";
+import { DriveFitnessRepository, applyFitnessChange, emptyFitness, validateFitness } from "../src/fitness.js";
 
 const empty = () => ({ version: 1, recipes: [], meals: [], shopping: [] });
 const recipe = { id: "recipe-1", name: "Soup", ingredients: "Carrots\nOnion", instructions: "Cook", sourceUrl: "https://example.com" };
@@ -215,6 +216,51 @@ function driveMock() {
     },
   };
 }
+
+test("fitness workouts support exercises and independently editable sets without mutating the original", () => {
+  const original = emptyFitness();
+  const workout = { id: "w", name: "Strength", exercises: [] };
+  const exercise = { id: "e", name: "Squat", sets: [] };
+  const set = { id: "s", reps: 8, weight: 40, unit: "kg", duration: null, notes: "Controlled" };
+  const added = applyFitnessChange(original, { type: "workout-add", workout });
+  const withExercise = applyFitnessChange(added, { type: "exercise-add", workoutId: "w", exercise });
+  const withSet = applyFitnessChange(withExercise, { type: "set-add", workoutId: "w", exerciseId: "e", set });
+  const edited = applyFitnessChange(withSet, { type: "set-edit", workoutId: "w", exerciseId: "e", setId: "s", set: { ...set, reps: 10, duration: 30 } });
+  assert.equal(edited.workouts[0].exercises[0].sets[0].reps, 10);
+  assert.equal(withSet.workouts[0].exercises[0].sets[0].reps, 8);
+  assert.deepEqual(original.workouts, []);
+  workout.name = "Changed";
+  exercise.name = "Changed";
+  set.reps = 99;
+  assert.equal(added.workouts[0].name, "Strength");
+  assert.equal(withExercise.workouts[0].exercises[0].name, "Squat");
+  assert.equal(withSet.workouts[0].exercises[0].sets[0].reps, 8);
+  assert.throws(() => applyFitnessChange(withSet, { type: "set-edit", workoutId: "w", exerciseId: "e", setId: "s", set: { ...set, id: "other" } }), /identity/);
+  const deleted = applyFitnessChange(edited, { type: "exercise-delete", workoutId: "w", exerciseId: "e" });
+  assert.deepEqual(deleted.workouts[0].exercises, []);
+});
+
+test("fitness rejects invalid and empty sets and missing workouts", () => {
+  const data = { version: 1, workouts: [{ id: "w", name: "Workout", exercises: [{ id: "e", name: "Run", sets: [] }] }] };
+  const set = { id: "s", reps: null, weight: null, unit: "lb", duration: null, notes: "" };
+  assert.throws(() => applyFitnessChange(data, { type: "set-add", workoutId: "w", exerciseId: "e", set }), /invalid set/);
+  assert.throws(() => applyFitnessChange(data, { type: "set-add", workoutId: "w", exerciseId: "e", set: { ...set, duration: -1 } }), /invalid set/);
+  assert.throws(() => applyFitnessChange(data, { type: "workout-edit", workoutId: "missing", name: "Updated" }), /not found/);
+  assert.equal(validateFitness(applyFitnessChange(data, { type: "set-add", workoutId: "w", exerciseId: "e", set: { ...set, notes: "Warm-up" } })).workouts[0].exercises[0].sets.length, 1);
+});
+
+test("fitness Drive sync uses app data and retains pending changes on conflicts", async () => {
+  const drive = driveMock();
+  const repo = new DriveFitnessRepository(drive.client);
+  const base = emptyFitness();
+  const local = applyFitnessChange(base, { type: "workout-add", workout: { id: "w", name: "Strength", exercises: [] } });
+  await repo.syncSnapshot(base, local);
+  assert.match(drive.calls.find((call) => call.options.method === "POST").options.body, /"name":"jarvis-fitness-data\.json","parents":\["appDataFolder"\]/);
+  assert.deepEqual((await repo.read()).data, local);
+  const conflicting = applyFitnessChange(base, { type: "workout-add", workout: { id: "other", name: "Other", exercises: [] } });
+  await assert.rejects(repo.syncSnapshot(base, conflicting), /Pending local changes were retained/);
+  assert.deepEqual((await repo.read()).data, local);
+});
 
 test("Drive sync creates and updates separate data for each Google client", async () => {
   const first = driveMock();

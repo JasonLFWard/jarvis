@@ -62,12 +62,14 @@ p { line-height: 1.55; }
 .homepage-grid > #tasks { --section-width: 4; }
 .homepage-grid > #calendar { --section-width: 8; }
 .homepage-grid > #food { --section-width: 12; }
+.homepage-grid > #fitness { --section-width: 12; }
 #focus { --accent: #6b50c2; --accent-soft: #eeeafb; }
 #schedule { --accent: #087c80; --accent-soft: #e1f4ef; }
 #tasks { --accent: #365cb5; --accent-soft: #e8efff; }
 #calendar { --accent: #6851b5; --accent-soft: #eee9fb; }
 #food { --accent: #a74d3e; --accent-soft: #fff0e8; }
 #finances { --accent: #2f8068; --accent-soft: #e5f5ef; }
+#fitness { --accent: #b46a18; --accent-soft: #fff1d9; }
 section:not(.login), .notice {
   min-width: 0; background: var(--glass); border: 1px solid rgba(255, 255, 255, .9); border-radius: 22px;
   box-shadow: 0 14px 40px rgba(54, 68, 109, .09), inset 0 1px rgba(255, 255, 255, .8);
@@ -176,6 +178,11 @@ dialog::backdrop { background: rgba(28, 37, 65, .48); }
 .meal-day > strong { color: #75453e; }
 .checked-item { text-decoration: line-through; color: #59677b; }
 .recipe-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fitness-workouts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 14px; margin-top: 14px; }
+.fitness-exercise { padding: 10px 0; border-top: 1px solid var(--line); }
+.fitness-sets li { padding: 8px 0; border-top: 1px solid var(--line); }
+.fitness-sets .task-actions { margin-top: 4px; }
+.fitness-notes { white-space: pre-wrap; }
 .finance-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
 .finance-stat { padding: 14px; border: 1px solid #dce5e2; border-radius: 14px; background: rgba(255, 255, 255, .72); }
 .finance-stat strong { display: block; margin-top: 3px; color: #245b49; font-size: 1.18rem; }
@@ -227,6 +234,7 @@ html[data-theme="dark"] #tasks { --accent: #70ccff; --accent-soft: #1b3653; }
 html[data-theme="dark"] #calendar { --accent: #df9cff; --accent-soft: #372449; }
 html[data-theme="dark"] #food { --accent: #ff9fc5; --accent-soft: #45293a; }
 html[data-theme="dark"] #finances { --accent: #70dbb4; --accent-soft: #173f35; }
+html[data-theme="dark"] #fitness { --accent: #ffc57a; --accent-soft: #49351f; }
 html[data-theme="dark"] .section-title::before { box-shadow: 0 0 0 5px var(--accent-soft), 0 0 15px var(--accent); }
 html[data-theme="dark"] h1, html[data-theme="dark"] h3,
 html[data-theme="dark"] .section-title, html[data-theme="dark"] .brand strong,

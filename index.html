@@ -18,7 +18,7 @@
       <div class="login-mark" aria-hidden="true">J</div>
       <span class="eyebrow">YOUR PERSONAL DASHBOARD</span>
       <h1>Welcome to Jarvis.</h1>
-      <p>Access your tasks, calendar, meals and finances in one place.</p>
+      <p>Access your tasks, calendar, meals, finances and workouts in one place.</p>
       <form id="google-connect">
         <button class="primary" type="submit">Continue with Google</button>
       </form>
@@ -30,7 +30,7 @@
   <a class="skip-link" href="#overview">Skip to dashboard</a>
   <header class="topbar">
     <a class="brand" href="#overview" aria-label="Jarvis dashboard"><span class="brand-mark" aria-hidden="true">J</span><strong>Jarvis<span class="brand-dot">.</span></strong></a>
-    <nav aria-label="Dashboard sections"><a href="#overview">Overview</a><a href="#tasks">Tasks</a><a href="#calendar">Calendar</a><a href="#food">Food</a><a href="#finances">Finances</a></nav>
+    <nav aria-label="Dashboard sections"><a href="#overview">Overview</a><a href="#tasks">Tasks</a><a href="#calendar">Calendar</a><a href="#food">Food</a><a href="#finances">Finances</a><a href="#fitness">Fitness</a></nav>
     <div class="topbar-actions"><button type="button" class="theme-toggle" data-action="theme-toggle">Light mode</button><button type="button" data-action="google-disconnect">Sign out</button></div>
   </header>
   <div class="hero" id="overview"><h1>Dashboard</h1><div class="hero-actions"><span id="today" class="date-badge"></span><button type="button" data-action="layout-toggle" aria-pressed="false">Customize homepage</button></div></div>
@@ -52,6 +52,17 @@
     <h2 class="section-title">Finances</h2>
     <div class="food-status"><span id="finance-status" class="muted small" role="status" aria-live="polite">Loading finances...</span><div class="food-status-actions"><button type="button" data-action="finance-sync">Sync now</button><button type="button" data-action="finance-refresh">Refresh</button></div></div>
     <div id="finances-content" class="content muted">Loading finances...</div>
+    </div>
+    </section>
+    <section id="fitness">
+    <div class="section-inner">
+    <h2 class="section-title">Fitness</h2>
+    <div class="food-status"><span id="fitness-status" class="muted small" role="status" aria-live="polite">Loading fitness data...</span><div class="food-status-actions"><button type="button" data-action="fitness-sync">Sync now</button><details class="sync-options"><summary>Sync options</summary><p class="small muted">Refresh from Drive, or export and discard pending changes if there is a conflict.</p><div class="toolbar"><button type="button" data-action="fitness-refresh">Refresh fitness data</button><button type="button" data-action="fitness-export">Export pending changes</button><button type="button" class="danger" data-action="fitness-discard">Discard pending changes</button></div></details></div></div>
+    <div id="fitness-content" class="content muted">Loading fitness data...</div>
+    <dialog id="fitness-dialog" aria-labelledby="fitness-dialog-title">
+      <div class="dialog-heading"><h2 id="fitness-dialog-title"></h2><button type="button" data-action="fitness-dialog-close" aria-label="Close fitness dialog">×</button></div>
+      <div id="fitness-dialog-body"></div>
+    </dialog>
     </div>
     </section>
   </div>
