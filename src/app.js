@@ -17,7 +17,7 @@ const SESSION_KEY = "jarvis-google-session";
 const THEME_KEY = "jarvis-theme";
 const state = {
   google: null, foodRepo: null, food: null, sha: null, foodBusy: false, foodDirty: false, expiryTimer: null,
-  financeRepo: null, financeSha: null, financeBusy: false, pendingFinances: null, financeBase: null,
+  financeRepo: null, financeSha: null, financeBusy: false, pendingFinances: null, financeBase: null, financeTab: null, financeDirty: new Set(),
   fitnessRepo: null, fitness: null, fitnessSha: null, fitnessBusy: false, fitnessDirty: false, fitnessKey: null, pendingFitness: null,
   lists: [], events: [], todayEvents: [], view: "week", selected: today(), week: monday(today()), choice: null, foodFeedback: null,
   foodKey: null, layoutKey: null, financesKey: null, finances: null, pendingFood: null, editingDays: new Set(), customizing: false,
@@ -92,6 +92,7 @@ function disconnectGoogle() {
   state.layoutKey = null;
   state.financesKey = null;
   state.finances = null;
+  state.financeTab = null; state.financeDirty.clear();
   state.foodFeedback = null;
   state.lists = []; state.events = []; state.todayEvents = [];
   $("#suggestion").textContent = "Connect Google to see tasks.";
@@ -118,10 +119,10 @@ async function connectGoogle(token, expiresAt) {
   state.financeRepo = new DriveFinancesRepository(state.google);
   state.fitnessRepo = new DriveFitnessRepository(state.google);
   state.expiryTimer = setTimeout(() => {
-    const dirty = state.foodDirty || state.fitnessDirty;
+    const dirty = state.foodDirty || state.fitnessDirty || state.financeDirty.size;
     try {
       disconnectGoogle();
-      notice(dirty ? "Google authorization expired. Unsaved food or fitness form changes were discarded; connect again." : "Google authorization expired. Connect again.", true);
+      notice(dirty ? "Google authorization expired. Unsaved food, finance or fitness form changes were discarded; connect again." : "Google authorization expired. Connect again.", true);
     } catch (error) { fail(error); }
   }, remaining);
   $("#login").hidden = true;
@@ -206,6 +207,7 @@ function saveFinances() {
   pending.data = structuredClone(pending.data);
   localStorage.setItem(state.financesKey, JSON.stringify(pending));
   state.pendingFinances = pending;
+  state.financeDirty.clear();
   renderFinances();
 }
 
@@ -220,6 +222,14 @@ async function loadFinances({ force = false, quiet = false } = {}) {
   try {
     const result = await repo.read();
     if (state.financeRepo !== repo) return;
+    if (state.pendingFinances) {
+      $("#finance-status").textContent = "Local changes await Google Drive sync.";
+      return;
+    }
+    if (state.financeDirty.size) {
+      $("#finance-status").textContent = "Finish or discard unsaved finance edits before refreshing.";
+      return;
+    }
     const permissionId = state.financesKey?.replace("jarvis-finances-pending-", "");
     const legacyRaw = permissionId ? localStorage.getItem(`jarvis-finances-${permissionId}`) : null;
     if (legacyRaw) {
@@ -291,6 +301,13 @@ async function syncFinances() {
   }
 }
 
+function financePlanTask(task = { text: "", completed: false }) {
+  return `<div class="finance-plan-task" data-plan-task>
+    <label class="finance-task-check"><input type="checkbox" data-plan-completed ${task.completed ? "checked" : ""}> <span class="sr-only">Completed</span></label>
+    <label class="finance-task-text"><span class="sr-only">Task</span><textarea data-plan-text rows="2" maxlength="500" required placeholder="Describe a task">${esc(task.text)}</textarea></label>
+    <button type="button" data-action="finance-plan-remove" aria-label="Remove task">Remove</button></div>`;
+}
+
 function renderFinances() {
   const finances = state.finances;
   if (!finances) return;
@@ -320,27 +337,33 @@ function renderFinances() {
         <label>Interest rate (%) <input name="rate" type="number" min="0" step="0.01" value="${attr(item.rate)}" required></label>
         <button>Save debt</button></form></details>
         <button class="danger" data-action="finance-debt-delete" data-id="${attr(item.id)}" aria-label="Delete ${attr(item.name)}">Delete</button></div></div>`).join("");
-  const planRows = finances.plan.map((item, index) => `<div class="finance-plan-row">
+  const planRows = finances.plan.map((item, index) => `<div class="finance-plan-year" data-plan-year>
       <label>Year <input name="year-${index}" type="number" min="2000" max="2100" value="${attr(item.year)}" required></label>
       <label>Target <input name="target-${index}" type="number" min="0" step="0.01" value="${attr(item.target)}" required></label>
-      <label>Goal <input name="goal-${index}" maxlength="200" value="${attr(item.goal)}" placeholder="Pay off, buy, save..."></label></div>`).join("");
+      <div class="finance-plan-tasks">${(item.tasks ?? (item.goal.trim() ? [{ text: item.goal, completed: false }] : [])).map(financePlanTask).join("")}</div>
+      <button type="button" data-action="finance-plan-add">Add task</button></div>`).join("");
   $("#finances-content").innerHTML = `<p class="section-intro">Keep monthly budgets, debt payoff targets and long-range goals in one place.</p>
     <div class="finance-summary">
       <div class="finance-stat">Monthly income<strong>${esc(money(budget.income))}</strong></div>
       <div class="finance-stat">Monthly remaining<strong>${esc(money(remaining))}</strong></div>
-      <div class="finance-stat">Budget actual<strong>${esc(money(actual))}</strong></div>
+      <div class="finance-stat">Budget vs actual<strong>${esc(money(planned))} / ${esc(money(actual))}</strong></div>
       <div class="finance-stat">Total debt<strong>${esc(money(debtTotal))}</strong></div>
     </div>
+    <div class="toolbar finance-tabs" aria-label="Finance sections">
+      ${["income", "expenses", "debt"].map((tab) => `<button type="button" data-action="finance-tab" data-tab="${tab}" aria-expanded="${state.financeTab === tab}" aria-controls="finance-${tab}">${tab[0].toUpperCase() + tab.slice(1)}</button>`).join("")}
+    </div>
     <div class="finance-columns">
-      <div class="finance-panel"><h3>Monthly budget</h3>
+      <div class="finance-panel finance-wide" id="finance-income" ${state.financeTab === "income" ? "" : "hidden"}><h3>Income</h3>
         <form data-form="finance-budget"><label>Budget month <input name="month" type="month" value="${attr(budget.month)}" required></label>
           <label>Monthly income <input name="income" type="number" min="0" step="0.01" value="${attr(budget.income)}" required></label><button>Save budget</button></form>
+      </div>
+      <div class="finance-panel finance-wide" id="finance-expenses" ${state.financeTab === "expenses" ? "" : "hidden"}><h3>Expenses</h3>
         <form data-form="finance-category-add"><label>Category <input name="name" maxlength="100" placeholder="Housing" required></label>
           <div class="toolbar"><label>Planned <input name="planned" type="number" min="0" step="0.01" value="0" required></label>
           <label>Actual <input name="actual" type="number" min="0" step="0.01" value="0" required></label></div><button>Add category</button></form>
         <p class="small muted">Planned: ${esc(money(planned))} · Actual: ${esc(money(actual))}</p>
         ${categories || '<p class="muted small">No budget categories yet.</p>'}</div>
-      <div class="finance-panel"><h3>Debt tracker</h3>
+      <div class="finance-panel finance-wide" id="finance-debt" ${state.financeTab === "debt" ? "" : "hidden"}><h3>Debt tracker</h3>
         <form data-form="finance-debt-add"><label>Name <input name="name" maxlength="100" placeholder="Credit card" required></label>
           <label>Balance <input name="balance" type="number" min="0" step="0.01" required></label>
           <label>Minimum payment <input name="minimum" type="number" min="0" step="0.01" value="0" required></label>
@@ -620,14 +643,14 @@ function renderCalendar() {
         <button data-action="event-edit" data-id="${attr(event.id)}">Edit or delete event</button></li>`).join("")}</ul></div>`;
   }).join("");
   $("#calendar-content").innerHTML = `<div class="calendar-header"><strong class="calendar-period">${esc(period)}</strong>
+    <div class="calendar-navigation"><button class="calendar-arrow" data-action="calendar-previous" aria-label="Previous ${state.view}">←</button>
+    <button class="calendar-arrow" data-action="calendar-next" aria-label="Next ${state.view}">→</button></div>
     <div class="toolbar view-switch" aria-label="Calendar views">${["day", "week", "month"].map((view) => `<button data-action="calendar-view" data-view="${view}" ${state.view === view ? 'aria-current="page"' : ""}>${view[0].toUpperCase() + view.slice(1)}</button>`).join("")}</div></div>
     <div class="calendar-tools"><button data-action="calendar-today">Today</button>
     <form class="calendar-date" data-form="calendar-date"><label>Go to date <input name="date" type="date" value="${localDate(state.selected)}" required></label><button>Go</button></form>
     <button data-action="event-add" data-day="${localDate(state.selected)}">Add an event</button></div>
     <p class="muted small calendar-hint">Local time · Use Add event on a day or right-click it. Scroll sideways for more days.</p>
-    <div class="calendar-navigation"><button class="calendar-arrow" data-action="calendar-previous" aria-label="Previous ${state.view}">←</button>
-    <div class="calendar-scroll" role="region" aria-label="Calendar days" tabindex="0"><div class="calendar-grid view-${state.view}">${days}</div></div>
-    <button class="calendar-arrow" data-action="calendar-next" aria-label="Next ${state.view}">→</button></div>`;
+    <div class="calendar-scroll" role="region" aria-label="Calendar days" tabindex="0"><div class="calendar-grid view-${state.view}">${days}</div></div>`;
 }
 
 async function loadGoogle() {
@@ -909,10 +932,14 @@ async function handleSubmit(form) {
     item.rate = nonnegativeNumber(values.rate, "Interest rate");
     saveFinances();
   } else if (action === "finance-plan") {
-    state.finances.plan = Array.from({ length: 5 }, (_, index) => ({
+    state.finances.plan = [...form.querySelectorAll("[data-plan-year]")].map((year, index) => ({
+      ...state.finances.plan[index],
       year: Number(values[`year-${index}`]),
       target: nonnegativeNumber(values[`target-${index}`], "Five-year target"),
-      goal: String(values[`goal-${index}`] || "").trim().slice(0, 200),
+      tasks: [...year.querySelectorAll("[data-plan-task]")].map((task) => ({
+        text: requireText(task.querySelector("[data-plan-text]").value, "Task", 500),
+        completed: task.querySelector("[data-plan-completed]").checked,
+      })),
     }));
     saveFinances();
     localStatus($("#finances"), "Five-year plan saved.");
@@ -996,11 +1023,28 @@ async function handleAction(button) {
       action === "fitness-exercise-delete" ? `exercise "${exercise.name}" and all its sets` : "this set";
     if (!confirm(`Delete ${label}? Calendar events will not be changed.`)) return;
     saveFitness({ type: action.slice("fitness-".length), workoutId: workout.id, exerciseId: exercise?.id, setId: set?.id });
+  } else if (action === "finance-tab") {
+    state.financeTab = state.financeTab === button.dataset.tab ? null : button.dataset.tab;
+    for (const tab of $("#finances-content").querySelectorAll("[data-action='finance-tab']")) {
+      const selected = tab.dataset.tab === state.financeTab;
+      tab.setAttribute("aria-expanded", String(selected));
+      document.getElementById(`finance-${tab.dataset.tab}`).hidden = !selected;
+    }
+  } else if (action === "finance-plan-add") {
+    const year = button.closest("[data-plan-year]");
+    year.querySelector(".finance-plan-tasks").insertAdjacentHTML("beforeend", financePlanTask());
+    state.financeDirty.add(button.form);
+    year.querySelector("[data-plan-task]:last-child [data-plan-text]").focus();
+  } else if (action === "finance-plan-remove") {
+    state.financeDirty.add(button.form);
+    button.closest("[data-plan-task]").remove();
   } else if (action === "finance-sync") {
     await syncFinances();
   } else if (action === "finance-refresh") {
     if (!state.financeRepo) throw new Error("Connect Google first.");
     if (state.pendingFinances) throw new Error("Sync or discard pending finances changes before refreshing.");
+    if (state.financeDirty.size && !confirm("Discard unsaved finance form changes and refresh?")) return;
+    state.financeDirty.clear();
     await loadFinances({ force: true });
   } else if (action === "finance-category-delete") {
     const item = state.finances.budget.categories.find((category) => category.id === id);
@@ -1015,7 +1059,7 @@ async function handleAction(button) {
     state.finances.debts = state.finances.debts.filter((debt) => debt.id !== id);
     saveFinances();
   } else if (action === "google-disconnect") {
-    if ((state.foodDirty || state.fitnessDirty) && !confirm("Discard unsaved food or fitness form changes and sign out?")) return;
+    if ((state.foodDirty || state.fitnessDirty || state.financeDirty.size) && !confirm("Discard unsaved food, finance or fitness form changes and sign out?")) return;
     disconnectGoogle();
     notice("Signed out. Revoke access in your Google account if desired.");
   } else if (action === "food-sync") {
@@ -1161,7 +1205,7 @@ async function handleAction(button) {
   }
 }
 
-const defaultWidths = { focus: 6, schedule: 6, tasks: 4, calendar: 8, food: 12, finances: 12, fitness: 12 };
+const defaultWidths = { focus: 6, schedule: 6, tasks: 4, calendar: 12, food: 12, finances: 12, fitness: 12 };
 
 function clearSectionPlacement(section) {
   delete section.dataset.column;
@@ -1320,6 +1364,8 @@ document.addEventListener("submit", async (event) => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement) || !form.dataset.form) return;
   event.preventDefault();
+  if (form.closest("#finances-content") && [...state.financeDirty].some((dirty) => dirty !== form) &&
+      !confirm("Saving will discard unsaved changes in other finance forms. Continue?")) return;
   const button = form.querySelector('button[type="submit"], button:not([type])');
   const section = form.closest("section");
   if (button) button.disabled = true;
@@ -1328,6 +1374,8 @@ document.addEventListener("submit", async (event) => {
 document.addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-action]");
   if (!button) return;
+  if (["finance-category-delete", "finance-debt-delete"].includes(button.dataset.action) &&
+      state.financeDirty.size && !confirm("Deleting will discard unsaved finance form changes. Continue?")) return;
   const section = button.closest("section");
   button.disabled = true;
   try { await handleAction(button); } catch (error) { fail(error, button.isConnected ? button : section); } finally {
@@ -1508,6 +1556,12 @@ $("#homepage-grid").addEventListener("drop", (event) => {
 $("#homepage-grid").addEventListener("dragend", () => { draggedSection = null; });
 $("#food-content").addEventListener("input", () => { state.foodDirty = true; });
 $("#food-content").addEventListener("change", () => { state.foodDirty = true; });
+for (const type of ["input", "change"]) {
+  $("#finances-content").addEventListener(type, (event) => {
+    const form = event.target.closest("form");
+    if (form) state.financeDirty.add(form);
+  });
+}
 $("#fitness-dialog").addEventListener("input", () => { state.fitnessDirty = true; });
 $("#fitness-dialog").addEventListener("change", () => { state.fitnessDirty = true; });
 $("#fitness-dialog").addEventListener("cancel", (event) => {
@@ -1547,7 +1601,7 @@ setInterval(() => {
   }
   if (state.pendingFinances) {
     syncFinances().catch((error) => fail(error, $("#finance-status")));
-  } else if (!document.hidden && state.financeRepo) {
+  } else if (!document.hidden && state.financeRepo && !state.financeDirty.size) {
     loadFinances({ quiet: true }).catch((error) => fail(error, $("#finance-status")));
   }
   if (state.pendingFitness) {

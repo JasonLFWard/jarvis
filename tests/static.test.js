@@ -408,6 +408,25 @@ test("finances sync rejects remote conflicts and malformed data", async () => {
   assert.throws(() => validateFinances({ version: 1 }), /invalid format/);
 });
 
+test("five-year plans accept legacy goals and persist validated completed tasks", async () => {
+  const legacy = emptyFinances(2027);
+  legacy.plan[0].goal = "Save for a home";
+  legacy.plan[0].target = 5000;
+  assert.equal(validateFinances(legacy), legacy);
+  const updated = structuredClone(legacy);
+  updated.plan[0].tasks = [{ text: "Save for a home", completed: true }, { text: "Set a monthly budget", completed: false }];
+  const repo = new DriveFinancesRepository({ request: async () => { throw new Error("unexpected request"); } });
+  repo.read = async () => ({ data: legacy, id: "file", sha: "1" });
+  repo.write = async (current, data) => ({ data, id: current.id, sha: "2" });
+  assert.deepEqual((await repo.syncSnapshot(legacy, updated)).data.plan[0], updated.plan[0]);
+  assert.equal(updated.plan[0].target, 5000);
+  for (const task of [{ text: "", completed: true }, { text: "Task", completed: "yes" }, { text: "x".repeat(501), completed: false }]) {
+    const invalid = structuredClone(updated);
+    invalid.plan[0].tasks = [task];
+    assert.throws(() => validateFinances(invalid), /invalid five-year plan/);
+  }
+});
+
 test("Google pagination and task writes use correct API parameters", async () => {
   const calls = [];
   const fetcher = async (url, options) => {

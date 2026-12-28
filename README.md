@@ -121,7 +121,8 @@ create, edit, complete, reopen, and delete tasks, and create, edit, and delete
 primary-calendar events.
 
 Use the checkboxes to complete or delete multiple selected tasks. The arrows
-beside the calendar move to the previous or next displayed period. Right-click a
+above the calendar move to the previous or next displayed period. The calendar
+uses the full dashboard width by default; existing customized layouts are retained. Right-click a
 day (or use its **Add event** control) to create a timed or all-day event.
 **Customize homepage** lets you move sections by dragging their titles or using
 the move buttons. Drag a section's edges or corners to resize it; widths snap
@@ -141,6 +142,15 @@ a dialog with native date and time controls (their appearance depends on the
 browser and device). Timed events use the device's local time zone; unchanged
 event times retain their original instant. All-day end dates are exclusive. The next-task
 suggestion uses task dates and list order, not availability or priorities.
+
+## Finances
+
+The income, expenses and debt buttons open their respective editors; the summary
+remains visible. The five-year plan supports multiple written tasks per year.
+Check completed tasks and save the plan to retain changes. Existing yearly goals
+appear as tasks, and existing monetary targets remain editable. Finance changes
+are saved locally and synced to the account's private Drive app-data folder.
+Unsubmitted edits are not synced.
 
 ## Fitness
 

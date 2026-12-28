@@ -45,7 +45,9 @@ export function validateFinances(value) {
 
   for (const item of value.plan) {
     if (!item || !Number.isInteger(item.year) || item.year < 2000 || item.year > 2100 ||
-        !text(item.goal, 200) || !nonnegativeNumber(item.target)) {
+        !text(item.goal, 200) || !nonnegativeNumber(item.target) ||
+        (item.tasks !== undefined && (!Array.isArray(item.tasks) ||
+          item.tasks.some((task) => !task || !text(task.text, 500, true) || typeof task.completed !== "boolean")))) {
       throw new Error("Finances data contains an invalid five-year plan.");
     }
   }
