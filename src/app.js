@@ -2,6 +2,7 @@ import { DriveFoodRepository, applyFoodChange, validateFood, validUrl } from "./
 import { CLIENT_ID, GoogleAuthorizationError, GoogleClient, SCOPES, addDays, calendarWindow, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, monday, parseDate, suggestTask } from "./google.js";
 import { importRecipe } from "./recipe-import.js";
 import { resizeColumns } from "./layout.js";
+import { DriveFinancesRepository, emptyFinances, validateFinances } from "./finances.js";
 
 const $ = (selector) => document.querySelector(selector);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -15,6 +16,7 @@ const SESSION_KEY = "jarvis-google-session";
 const THEME_KEY = "jarvis-theme";
 const state = {
   google: null, foodRepo: null, food: null, sha: null, foodBusy: false, foodDirty: false, expiryTimer: null,
+  financeRepo: null, financeSha: null, financeBusy: false, pendingFinances: null, financeBase: null,
   lists: [], events: [], todayEvents: [], view: "week", selected: today(), week: monday(today()), choice: null, foodFeedback: null,
   foodKey: null, layoutKey: null, financesKey: null, finances: null, pendingFood: null, editingDays: new Set(), customizing: false,
 };
@@ -79,6 +81,7 @@ function disconnectGoogle() {
   clearTimeout(state.expiryTimer);
   sessionStorage.removeItem(SESSION_KEY);
   state.google = null; state.foodRepo = null; state.food = null; state.sha = null;
+  state.financeRepo = null; state.financeSha = null; state.pendingFinances = null; state.financeBusy = false; state.financeBase = null;
   state.foodDirty = false; state.foodBusy = false; state.choice = null;
   state.foodKey = null; state.pendingFood = null; state.editingDays.clear();
   state.layoutKey = null;
@@ -94,6 +97,7 @@ function disconnectGoogle() {
   $("#food-content").inert = false;
   $("#food-status").textContent = "Loading food data...";
   $("#finances-content").textContent = "Connect Google to manage finances.";
+  $("#finance-status").textContent = "Connect Google to manage finances.";
   $("#dashboard").hidden = true;
   $("#login").hidden = false;
 }
@@ -103,6 +107,7 @@ async function connectGoogle(token, expiresAt) {
   if (remaining <= 0) throw new Error("Google authorization expired. Connect Google again.");
   state.google = new GoogleClient(token, remaining / 1000);
   state.foodRepo = new DriveFoodRepository(state.google);
+  state.financeRepo = new DriveFinancesRepository(state.google);
   state.expiryTimer = setTimeout(() => {
     const dirty = state.foodDirty;
     try {
@@ -125,6 +130,7 @@ async function initializeFood(client) {
   state.layoutKey = `jarvis-layout-${about.user.permissionId}`;
   restoreLayout();
   initializeFinances(about.user.permissionId);
+  await loadFinances();
   const stored = localStorage.getItem(state.foodKey);
   if (stored) {
     const pending = JSON.parse(stored);
@@ -138,36 +144,27 @@ async function initializeFood(client) {
   if (!state.pendingFood) await loadFood();
 }
 
-function emptyFinances() {
-  const year = new Date().getFullYear();
-  return {
-    version: 1,
-    budget: { month: localDate(new Date()).slice(0, 7), income: 0, categories: [] },
-    debts: [],
-    plan: Array.from({ length: 5 }, (_, index) => ({ year: year + index, goal: "", target: "" })),
-  };
-}
-
-function validateFinances(value) {
-  if (!value || value.version !== 1 || !value.budget || !Array.isArray(value.budget.categories) ||
-      !Array.isArray(value.debts) || !Array.isArray(value.plan) || value.plan.length !== 5) {
-    throw new Error("Saved finances data is invalid.");
-  }
-}
-
 function initializeFinances(permissionId) {
-  state.financesKey = `jarvis-finances-${permissionId}`;
-  const stored = localStorage.getItem(state.financesKey);
-  if (stored) {
-    try {
-      const data = JSON.parse(stored);
+  state.financesKey = `jarvis-finances-pending-${permissionId}`;
+  const storedPending = localStorage.getItem(state.financesKey);
+  if (storedPending) {
+    const pending = JSON.parse(storedPending);
+    validateFinances(pending.base);
+    validateFinances(pending.data);
+    state.pendingFinances = pending;
+    state.financeBase = pending.base;
+    state.finances = pending.data;
+  } else {
+    const legacy = localStorage.getItem(`jarvis-finances-${permissionId}`);
+    if (legacy) {
+      const data = JSON.parse(legacy);
       validateFinances(data);
       state.finances = data;
-    } catch (error) {
-      throw new Error("Saved finances data could not be loaded. Export or clear this browser's site data.");
+      state.financeBase = structuredClone(data);
+    } else {
+      state.finances = emptyFinances();
+      state.financeBase = structuredClone(state.finances);
     }
-  } else {
-    state.finances = emptyFinances();
   }
   renderFinances();
 }
@@ -186,8 +183,98 @@ function nonnegativeNumber(value, label) {
 function saveFinances() {
   if (!state.financesKey || !state.finances) throw new Error("Finances are not ready to save.");
   validateFinances(state.finances);
-  localStorage.setItem(state.financesKey, JSON.stringify(state.finances));
+  const pending = {
+    base: state.pendingFinances?.base || state.financeBase || state.finances,
+    data: state.finances,
+  };
+  // Every edit is cloned so later UI changes cannot mutate the pending snapshot accidentally.
+  pending.base = structuredClone(pending.base);
+  pending.data = structuredClone(pending.data);
+  localStorage.setItem(state.financesKey, JSON.stringify(pending));
+  state.pendingFinances = pending;
   renderFinances();
+}
+
+async function loadFinances({ force = false, quiet = false } = {}) {
+  if (!state.financeRepo || state.financeBusy) return;
+  if (state.pendingFinances) {
+    $("#finance-status").textContent = "Local changes await Google Drive sync.";
+    return;
+  }
+  const repo = state.financeRepo;
+  state.financeBusy = true;
+  try {
+    const result = await repo.read();
+    if (state.financeRepo !== repo) return;
+    const permissionId = state.financesKey?.replace("jarvis-finances-pending-", "");
+    const legacyRaw = permissionId ? localStorage.getItem(`jarvis-finances-${permissionId}`) : null;
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw);
+      validateFinances(legacy);
+      if (!result.id) {
+        const migrated = await repo.syncSnapshot(emptyFinances(), legacy);
+        localStorage.removeItem(`jarvis-finances-${permissionId}`);
+        state.finances = legacy;
+        state.financeBase = structuredClone(legacy);
+        state.financeSha = migrated.sha;
+        renderFinances();
+      } else if (JSON.stringify(result.data) === JSON.stringify(legacy)) {
+        localStorage.removeItem(`jarvis-finances-${permissionId}`);
+        state.finances = result.data;
+        state.financeBase = structuredClone(result.data);
+        state.financeSha = result.sha;
+        renderFinances();
+      } else {
+        const pending = { base: result.data, data: legacy };
+        localStorage.setItem(state.financesKey, JSON.stringify(pending));
+        state.pendingFinances = pending;
+        state.financeBase = result.data;
+        state.finances = legacy;
+        renderFinances();
+        $("#finance-status").textContent = "A different Google Drive copy was found. Pending changes were retained.";
+        return;
+      }
+    } else if (force || state.finances === null || result.sha !== state.financeSha) {
+      state.finances = result.data;
+      state.financeBase = structuredClone(result.data);
+      state.financeSha = result.sha;
+      renderFinances();
+    }
+    $("#finance-status").textContent = "Private Google Drive sync is current.";
+  } catch (error) {
+    if (state.financeRepo === repo) $("#finance-status").textContent = "Finances sync failed. Refresh to retry.";
+    throw error;
+  } finally {
+    if (state.financeRepo === repo) state.financeBusy = false;
+  }
+}
+
+async function syncFinances() {
+  if (!state.financeRepo || !state.financesKey || !state.pendingFinances || state.financeBusy) return;
+  const repo = state.financeRepo;
+  const key = state.financesKey;
+  const pending = state.pendingFinances;
+  const serialized = JSON.stringify(pending);
+  if (localStorage.getItem(key) !== serialized) {
+    throw new Error("Finances changes in another tab differ from this page. Reload this tab before syncing.");
+  }
+  state.financeBusy = true;
+  $("#finance-status").textContent = "Syncing local finances changes to Google Drive...";
+  try {
+    const result = await repo.syncSnapshot(pending.base, pending.data);
+    if (localStorage.getItem(key) === serialized && state.financeRepo === repo) {
+      localStorage.removeItem(key);
+      state.pendingFinances = null;
+      state.financeBase = structuredClone(pending.data);
+      state.financeSha = result.sha;
+      $("#finance-status").textContent = "Private Google Drive sync is current.";
+    }
+  } catch (error) {
+    if (state.financeRepo === repo) $("#finance-status").textContent = "Finance sync failed; local changes are retained.";
+    throw error;
+  } finally {
+    if (state.financeRepo === repo) state.financeBusy = false;
+  }
 }
 
 function renderFinances() {
@@ -645,6 +732,12 @@ async function handleAction(button) {
     const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     localStorage.setItem(THEME_KEY, theme);
     applyTheme(theme);
+  } else if (action === "finance-sync") {
+    await syncFinances();
+  } else if (action === "finance-refresh") {
+    if (!state.financeRepo) throw new Error("Connect Google first.");
+    if (state.pendingFinances) throw new Error("Sync or discard pending finances changes before refreshing.");
+    await loadFinances({ force: true });
   } else if (action === "finance-category-delete") {
     const item = state.finances.budget.categories.find((category) => category.id === id);
     if (!item) throw new Error("Budget category not found.");
@@ -1179,5 +1272,10 @@ setInterval(() => {
       $("#food-status").textContent = "Food sync failed. Refresh to retry.";
       fail(error, $(".food-status"));
     });
+  }
+  if (state.pendingFinances) {
+    syncFinances().catch((error) => fail(error, $("#finance-status")));
+  } else if (!document.hidden && state.financeRepo) {
+    loadFinances({ quiet: true }).catch((error) => fail(error, $("#finance-status")));
   }
 }, 120000);

@@ -4,6 +4,7 @@ import { DriveFoodRepository, FoodRepository, applyFoodChange, validateFood } fr
 import { GoogleAuthorizationError, GoogleClient, addDays, calendarWindow, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, parseDate, suggestTask } from "../src/google.js";
 import { importRecipe } from "../src/recipe-import.js";
 import { resizeColumns } from "../src/layout.js";
+import { DriveFinancesRepository, emptyFinances, validateFinances } from "../src/finances.js";
 
 const empty = () => ({ version: 1, recipes: [], meals: [], shopping: [] });
 const recipe = { id: "recipe-1", name: "Soup", ingredients: "Carrots\nOnion", instructions: "Cook", sourceUrl: "https://example.com" };
@@ -314,6 +315,51 @@ test("task suggestion prefers the earliest task date and ignores completed tasks
   ] }]);
   assert.equal(result.title, "Soon");
   assert.equal(result.reason, "Scheduled");
+});
+
+test("finances sync creates and updates one private Google Drive app-data file", async () => {
+  let data = null;
+  let version = 0;
+  const calls = [];
+  const client = {
+    async request(url, options = {}) {
+      calls.push({ url, options });
+      if (url.includes("uploadType=multipart")) {
+        data = JSON.parse(options.body.split("\r\n\r\n")[2].split("\r\n--")[0]);
+        return { id: "finances-file", version: String(++version) };
+      }
+      if (options.method === "PATCH") {
+        data = JSON.parse(options.body);
+        return { id: "finances-file", version: String(++version) };
+      }
+      if (url.includes("alt=media")) return structuredClone(data);
+      return { files: data ? [{ id: "finances-file", version: String(version) }] : [] };
+    },
+  };
+  const repo = new DriveFinancesRepository(client);
+  assert.deepEqual((await repo.read()).data, emptyFinances());
+  const base = emptyFinances();
+  const local = structuredClone(base);
+  local.budget.income = 5000;
+  const saved = await repo.syncSnapshot(base, local);
+  assert.equal(saved.data.budget.income, 5000);
+  assert.match(calls.find((call) => call.options.method === "POST").options.body, /jarvis-finances-data\.json/);
+  assert.deepEqual((await repo.read()).data, local);
+  validateFinances(local);
+});
+
+test("finances sync rejects remote conflicts and malformed data", async () => {
+  const repo = new DriveFinancesRepository({
+    async request(url) {
+      if (url.includes("alt=media")) return { version: 1, budget: { month: "2026-12", income: 7000, categories: [] }, debts: [], plan: Array.from({ length: 5 }, () => ({ year: 2026, goal: "", target: 0 })) };
+      return { files: [{ id: "finances-file", version: "2" }] };
+    },
+  });
+  const base = emptyFinances();
+  const local = structuredClone(base);
+  local.budget.income = 4000;
+  await assert.rejects(repo.syncSnapshot(base, local), /changed on another device/);
+  assert.throws(() => validateFinances({ version: 1 }), /invalid format/);
 });
 
 test("Google pagination and task writes use correct API parameters", async () => {
