@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DriveFoodRepository, FoodRepository, applyFoodChange, validateFood } from "../src/food.js";
-import { GoogleAuthorizationError, GoogleClient, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, parseDate, recurringDeletionTargets, suggestTask } from "../src/google.js";
+import { GoogleAuthorizationError, GoogleClient, SESSION_KEY, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, parseDate, readGoogleSession, recurringDeletionTargets, suggestTask } from "../src/google.js";
 import { importRecipe } from "../src/recipe-import.js";
 import { resizeColumns } from "../src/layout.js";
 import { DriveFinancesRepository, emptyFinances, fiveYearPlanText, validateFinances } from "../src/finances.js";
@@ -17,6 +17,7 @@ function memoryStorage() {
   return {
     getItem: (key) => entries.has(key) ? entries.get(key) : null,
     setItem: (key, value) => entries.set(key, String(value)),
+    removeItem: (key) => entries.delete(key),
   };
 }
 
@@ -508,6 +509,29 @@ test("expired and revoked Google authorizations identify their client", async ()
   await assert.rejects(expired.request("https://example.com"), (error) => error instanceof GoogleAuthorizationError && error.client === expired);
   const revoked = new GoogleClient("token", 60, async () => new Response(null, { status: 401 }));
   await assert.rejects(revoked.request("https://example.com"), (error) => error instanceof GoogleAuthorizationError && error.client === revoked);
+});
+
+test("Google sessions persist across tabs and migrate a valid legacy tab session", () => {
+  const storage = memoryStorage(), legacy = memoryStorage();
+  const session = { token: "token", expiresAt: 2000 };
+  legacy.setItem(SESSION_KEY, JSON.stringify(session));
+  assert.deepEqual(readGoogleSession(storage, legacy, 1000), session);
+  assert.equal(legacy.getItem(SESSION_KEY), null);
+  assert.deepEqual(readGoogleSession(storage, memoryStorage(), 1000), session);
+  storage.removeItem(SESSION_KEY);
+  assert.equal(readGoogleSession(storage, memoryStorage(), 1000), null);
+});
+
+test("Google sessions reject expired and malformed cached tokens", () => {
+  const storage = memoryStorage(), legacy = memoryStorage();
+  storage.setItem(SESSION_KEY, JSON.stringify({ token: "expired", expiresAt: 1000 }));
+  assert.equal(readGoogleSession(storage, legacy, 1000), null);
+  assert.equal(storage.getItem(SESSION_KEY), null);
+  for (const raw of ["", "{", JSON.stringify({ token: "", expiresAt: 2000 })]) {
+    storage.setItem(SESSION_KEY, raw);
+    assert.throws(() => readGoogleSession(storage, legacy, 1000), /invalid/);
+    assert.equal(storage.getItem(SESSION_KEY), null);
+  }
 });
 
 test("calendar windows handle month boundaries, multiday events, and dates", () => {

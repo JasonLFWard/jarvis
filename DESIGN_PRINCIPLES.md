@@ -20,6 +20,20 @@ choices below unless the user asks to change them.
   contrast, visible keyboard focus, and comfortable interaction targets.
 - Default to dark mode while respecting an explicitly saved theme.
 
+## Visual direction
+
+- Use a calm, restrained palette with a single primary action color; reserve
+  other accents for section identity and meaningful status.
+- Prefer solid, clearly separated surfaces and readable type; reserve gradients,
+  glows, and transparency for the dark theme's nighttime atmosphere and key
+  actions.
+- Keep dark mode defaulted to a Tokyo-at-night palette: deep midnight surfaces
+  with restrained cyan, magenta, and violet neon accents; keep light mode calm.
+- Keep light and dark themes independently legible, with visible borders and
+  keyboard focus in both.
+- Keep navigation available while scrolling and horizontally accessible on
+  narrow screens without introducing page-level horizontal overflow.
+
 ## Layout
 
 - Let sections resize to use available space, while preserving user-customized

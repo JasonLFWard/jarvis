@@ -6,6 +6,39 @@ export const SCOPES = [
   "https://www.googleapis.com/auth/drive.appdata",
 ];
 export const CLIENT_ID = "284927355025-7pf92g6l93tksoehmkrjdhedd1k5ug6r.apps.googleusercontent.com";
+export const SESSION_KEY = "jarvis-google-session";
+
+export function readGoogleSession(storage, legacyStorage, now = Date.now()) {
+  const saved = storage.getItem(SESSION_KEY);
+  const legacy = legacyStorage.getItem(SESSION_KEY);
+  const raw = saved ?? legacy;
+  if (raw === null) {
+    legacyStorage.removeItem(SESSION_KEY);
+    return null;
+  }
+  let session;
+  try {
+    session = JSON.parse(raw);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    storage.removeItem(SESSION_KEY);
+    legacyStorage.removeItem(SESSION_KEY);
+    throw new Error("The saved Google session was invalid. Connect Google again.");
+  }
+  if (typeof session?.token !== "string" || !session.token || !Number.isFinite(session.expiresAt)) {
+    storage.removeItem(SESSION_KEY);
+    legacyStorage.removeItem(SESSION_KEY);
+    throw new Error("The saved Google session was invalid. Connect Google again.");
+  }
+  if (session.expiresAt <= now) {
+    storage.removeItem(SESSION_KEY);
+    legacyStorage.removeItem(SESSION_KEY);
+    return null;
+  }
+  if (saved === null) storage.setItem(SESSION_KEY, raw);
+  legacyStorage.removeItem(SESSION_KEY);
+  return session;
+}
 
 export function localDate(date) {
   const y = date.getFullYear();

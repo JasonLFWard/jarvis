@@ -139,12 +139,16 @@ server after publication.
    permissions.
 
 The client ID is public; do not upload a client secret. Google access tokens
-are stored in the current tab's session storage so a refresh can restore the
-session until the token expires. Scripts and extensions with access to the page
-may access the token; use a trusted browser and sign out on shared devices.
-Reconnect after expiration. Sign out clears the stored token and
-Jarvis's displayed data but does not sign you out of Google or revoke the app's
-permissions. Public use may require Google OAuth verification. The app can
+are stored in this browser's local storage so reopening the app or using
+another tab can restore the session until the token expires. Google tokens are
+short-lived; reconnect after expiration. Scripts and extensions with access to
+the page may access the token, and anyone using this browser profile may access
+the account while it remains valid. Use a trusted browser and sign out on shared
+devices. Sign out clears the stored token and Jarvis's displayed data in open
+tabs, but does not sign you out of Google or revoke the app's permissions.
+If another tab changes the Google session, reload to connect to that session;
+unsubmitted form edits in the current tab are discarded. Public use may require
+Google OAuth verification. The app can
 create, edit, complete, reopen, and delete tasks, and create, edit, and delete
 primary-calendar events.
 

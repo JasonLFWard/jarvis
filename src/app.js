@@ -1,5 +1,5 @@
 import { DriveFoodRepository, applyFoodChange, emptyFood, validateFood, validUrl } from "./food.js";
-import { CLIENT_ID, GoogleAuthorizationError, GoogleClient, SCOPES, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, monday, parseDate, recurringDeletionTargets, suggestTask } from "./google.js";
+import { CLIENT_ID, GoogleAuthorizationError, GoogleClient, SCOPES, SESSION_KEY, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, monday, parseDate, readGoogleSession, recurringDeletionTargets, suggestTask } from "./google.js";
 import { importRecipe } from "./recipe-import.js";
 import { resizeColumns } from "./layout.js";
 import { DriveFinancesRepository, emptyFinances, fiveYearPlanText, validateFinances } from "./finances.js";
@@ -21,7 +21,6 @@ const today = () => parseDate(localDate(new Date()));
 const displayDate = (date) => date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 const displayToday = (date) => date.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 const importedAttribution = new WeakMap();
-const SESSION_KEY = "jarvis-google-session";
 const THEME_KEY = "jarvis-theme";
 const state = {
   google: null, testing: false, foodRepo: null, food: null, sha: null, foodBusy: false, foodDirty: false, expiryTimer: null,
@@ -95,11 +94,12 @@ function fail(error, target = null) {
   notice(message, true);
 }
 
-function disconnectGoogle() {
+function disconnectGoogle(clearSession = true) {
   if ($("#event-dialog").open) $("#event-dialog").close();
   if ($("#fitness-dialog").open) $("#fitness-dialog").close();
   if ($("#routine-dialog").open) $("#routine-dialog").close();
   clearTimeout(state.expiryTimer);
+  if (clearSession && !state.testing) localStorage.removeItem(SESSION_KEY);
   sessionStorage.removeItem(SESSION_KEY);
   state.google = null; state.foodRepo = null; state.food = null; state.sha = null;
   state.testing = false;
@@ -870,6 +870,7 @@ function renderCalendar() {
     <button class="icon-action" data-action="event-add" data-day="${localDate(state.selected)}" aria-label="Add an event" title="Add an event">${addIcon}</button></div>
     <div class="toolbar bulk-actions" id="calendar-selection" hidden>
       <span class="selection-count small" aria-live="polite"></span>
+      <button class="danger" data-action="calendar-delete-event" hidden>Delete selected event</button>
       <button class="danger" data-action="calendar-delete-occurrences" hidden>Delete selected recurring occurrences</button>
       <button class="danger" data-action="calendar-delete-series" hidden>Delete entire selected series</button>
       <button data-action="calendar-selection-clear" hidden>Clear selection</button>
@@ -889,9 +890,13 @@ function updateCalendarSelection() {
   const controls = $("#calendar-selection");
   if (!controls) return;
   controls.hidden = count === 0;
-  controls.querySelector(".selection-count").textContent = `${count} event(s) selected`;
+  controls.querySelector(".selection-count").textContent = `${count} ${count === 1 ? "event" : "events"} selected`;
   for (const button of controls.querySelectorAll("button")) {
-    const available = button.dataset.action === "calendar-selection-clear" ? count > 0 : recurringCount > 0;
+    const available = button.dataset.action === "calendar-selection-clear" ? count > 0
+      : button.dataset.action === "calendar-delete-event" ? count === 1
+      : button.dataset.action === "calendar-delete-occurrences" ? recurringCount > 0 && count > 1
+      : button.dataset.action === "calendar-delete-series" ? recurringCount > 0
+      : false;
     button.hidden = !available;
     button.disabled = !available || state.calendarDeleting;
   }
@@ -904,7 +909,7 @@ function updateCalendarSelection() {
     button.disabled = state.calendarDeleting;
   }
   const details = $("#calendar-selection-details");
-  details.hidden = count === 0;
+  details.hidden = count < 2;
   details.querySelector("ul").innerHTML = [...state.calendarSelection.values()].map((event) => `<li>
     ${esc(event.summary || "Untitled event")} · ${esc(eventDisplay(event))}
     <button data-action="calendar-selection-remove" data-id="${attr(event.id)}" aria-label="Remove ${attr(event.summary || "Untitled event")} on ${attr(eventDisplay(event))} from selection" ${state.calendarDeleting ? "disabled" : ""}>Remove</button></li>`).join("");
@@ -1509,13 +1514,16 @@ async function handleAction(button) {
     openEventDialog(localDate(state.selected), event);
   } else if (action === "event-dialog-close") {
     $("#event-dialog").close();
-  } else if (action === "event-delete") {
+  } else if (action === "event-delete" || action === "calendar-delete-event") {
+    if (state.calendarDeleting) return;
     if (!confirm("Delete this calendar event? For a recurring event, this deletes only this occurrence.")) return;
+    const eventId = action === "calendar-delete-event" ? state.calendarSelection.values().next().value?.id : id;
+    if (!eventId) throw new Error("The selected calendar event is no longer available. Refresh the calendar and try again.");
     const client = state.google;
-    await client.event("delete", id);
+    await client.event("delete", eventId);
     if (state.google !== client) return;
-    state.calendarSelection.delete(id);
-    $("#event-dialog").close();
+    state.calendarSelection.delete(eventId);
+    if (action === "event-delete") $("#event-dialog").close();
     await loadGoogle();
     localStatus($("#calendar"), "Event deleted.");
   } else if (action === "calendar-selection-clear" || action === "calendar-selection-remove") {
@@ -1783,7 +1791,8 @@ $("#google-connect").addEventListener("submit", (event) => {
         try {
           if (response.error || !response.access_token || !Number.isFinite(response.expires_in) || response.expires_in <= 0 || !globalThis.google.accounts.oauth2.hasGrantedAllScopes(response, ...SCOPES)) throw new Error("Google did not grant all required permissions.");
           const expiresAt = Date.now() + response.expires_in * 1000;
-          sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: response.access_token, expiresAt }));
+          localStorage.setItem(SESSION_KEY, JSON.stringify({ token: response.access_token, expiresAt }));
+          sessionStorage.removeItem(SESSION_KEY);
           await connectGoogle(response.access_token, expiresAt);
         } catch (error) { fail(error, $("#google-connect")); }
       },
@@ -2066,25 +2075,25 @@ function refreshPlannerDay() {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshPlannerDay(); });
 
+window.addEventListener("storage", (event) => {
+  if (event.storageArea !== localStorage || (event.key !== SESSION_KEY && event.key !== null) || !state.google || state.testing) return;
+  const dirty = state.foodDirty || state.fitnessDirty || state.financeDirty.size || state.routineDirty;
+  const calendarInterrupted = state.calendarDeleting;
+  try {
+    disconnectGoogle(false);
+    notice("Google session changed in another tab. Reload to reconnect." +
+      (dirty ? " Unsaved form changes were discarded." : "") +
+      (calendarInterrupted ? " Calendar deletion may be incomplete; check the calendar before retrying." : ""), true);
+  } catch (error) { fail(error); }
+});
+
 try {
   const theme = localStorage.getItem(THEME_KEY);
   if (theme && theme !== "light" && theme !== "dark") throw new Error("The saved theme is invalid. Clear this site's saved theme and try again.");
   applyTheme(theme || "dark");
   sessionStorage.removeItem("jarvis-github");
-  const saved = sessionStorage.getItem(SESSION_KEY);
-  if (saved) {
-    let session;
-    try { session = JSON.parse(saved); } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      sessionStorage.removeItem(SESSION_KEY);
-      throw new Error("The saved Google session was invalid. Connect Google again.");
-    }
-    if (typeof session?.token === "string" && session.token && Number.isFinite(session.expiresAt) && session.expiresAt > Date.now()) {
-      connectGoogle(session.token, session.expiresAt).catch((error) => fail(error, $("#dashboard").hidden ? $("#google-connect") : $("#food")));
-    } else {
-      sessionStorage.removeItem(SESSION_KEY);
-    }
-  }
+  const session = readGoogleSession(localStorage, sessionStorage);
+  if (session) connectGoogle(session.token, session.expiresAt).catch((error) => fail(error, $("#dashboard").hidden ? $("#google-connect") : $("#food")));
 } catch (error) { fail(error); }
 
 setInterval(() => {
