@@ -180,8 +180,7 @@ delete its original. Recurring event changes affect the displayed occurrence
 only. Calendar occurrences are labeled as recurring or not. The Google Tasks
 REST API does not expose a task's recurrence, so the app cannot determine
 whether a task repeats; check Google Tasks for that information. Events open in
-a dialog with native date and time controls (their appearance depends on the
-browser and device). Timed events use the device's local time zone; unchanged
+a dialog with the app's own date and time picker. Timed events use the device's local time zone; unchanged
 event times retain their original instant. All-day events end on the last day you choose. The next-task
 suggestion uses today's selected priorities first, then task dates and list
 order; it does not consider availability.
@@ -211,7 +210,7 @@ occurrences using the device's current time zone; it is not a full Calendar
 simulation.
 
 On **Today**, choose up to three existing open tasks as your top three for the
-current local date. The first unfinished choice becomes the focus suggestion;
+current local date, and move one up with its arrow. The first unfinished choice becomes the focus suggestion;
 if none is available, the usual date-based suggestion remains. Completed choices
 stay visible for that day. Unavailable or deleted tasks remain listed until
 removed. The next day starts with an empty list; saving new choices replaces
@@ -312,8 +311,13 @@ storage when the updated app opens. Revoke any token you no longer need in
 GitHub settings.
 
 Select a day in the meal plan to choose its three meals, then **Save**. Adding or
-replacing a meal copies its ingredient lines to the shopping list.
-Saving an unchanged slot does not add them again. Ingredients are not combined,
+replacing a meal copies its ingredient lines to the shopping list. **Plan week**
+edits breakfast, lunch, and dinner for the displayed week together: pick a
+recipe for every day or day by day, then **Save all**. An ingredient already on
+the list and not ticked off isn't added again. If it has an amount, the amounts
+are added up ("1 cup rice" on seven days is "7 cups rice"). Different units stay
+separate, and amounts that can't be read are counted ("Juice of 1 lemon ×7").
+Saving an unchanged slot does not add ingredients again,
 and deleting a meal or recipe does not remove shopping items. Deleting a recipe
 removes it from meal slots.
 

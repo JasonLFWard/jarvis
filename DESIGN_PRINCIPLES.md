@@ -11,6 +11,7 @@ choices below unless the user asks to change them.
 - Keep the interface minimal without removing features. Show selection-dependent
   actions only when there is a relevant selection; event edit and delete
   controls appear only for a selected event.
+- Keep the background (thin grid, tiny droplets) still and faint behind text.
 - Give each screen one glowing primary action. Everything else stays quiet.
 - Show frequent actions directly; open an item to edit or delete it. Keep to two
   levels: the screen, then one dialog.
@@ -73,6 +74,8 @@ choices below unless the user asks to change them.
   comes out automatically. Phone reminders are optional and off by default.
 - Show the calendar on Today. Routines start folded on Today and fully open on
   the Routines screen.
+- Pick dates on a month calendar and times on a round, Android-style clock, the
+  same on every device. Typing into the field still works from a keyboard.
 - Always offer both manual and automatic (timed) workout sessions.
 
 ## Local testing

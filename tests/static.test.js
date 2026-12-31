@@ -8,6 +8,8 @@ import { DriveFinancesRepository, addPlanItem, emptyFinances, fiveYearPlanText, 
 import { DriveFitnessRepository, applyFitnessChange, emptyFitness, validateFitness } from "../src/fitness.js";
 import { DEFAULT_REST_SECONDS, GuidedWorkout } from "../src/guided-workout.js";
 import { putReminder, readTaskEvent, reminderTime, removeReminder, taskEvent, taskEventId } from "../src/reminders.js";
+import { clockValue, monthCells } from "../src/picker.js";
+import { addToShopping } from "../src/shopping.js";
 import { LocalSnapshotRepository, LocalTestClient } from "../src/testing.js";
 import { DrivePlannerRepository, emptyPlanner, routineEvent, validatePlanner } from "../src/planner.js";
 
@@ -309,9 +311,9 @@ test("saving a day updates all slots atomically and copies only new ingredients"
   ] };
   const saved = applyFoodChange(data, change);
   assert.equal(saved.meals.length, 2);
-  assert.equal(saved.shopping.length, 4);
+  assert.deepEqual(saved.shopping.map((item) => item.name), ["Carrots", "Onion"]);
   const again = applyFoodChange(saved, { ...change, meals: change.meals.map((meal) => ({ ...meal, expected: meal.recipeId })) });
-  assert.equal(again.shopping.length, 4);
+  assert.equal(again.shopping.length, 2);
   assert.throws(() => applyFoodChange(saved, change), /changed on another device/);
   assert.equal(data.meals.length, 0);
   assert.throws(() => applyFoodChange(data, { ...change, meals: [change.meals[0], change.meals[0], change.meals[2]] }), /Invalid daily meal plan/);
@@ -943,4 +945,54 @@ test("task reminders use one valid event per task and survive a round trip", asy
     if (previous === undefined) delete process.env.TZ;
     else process.env.TZ = previous;
   }
+});
+
+test("saving a week keeps other meals, lists repeated ingredients once and rejects conflicts whole", () => {
+  let data = applyFoodChange(empty(), { type: "recipe-add", recipe });
+  data = applyFoodChange(data, { type: "meal", day: "2027-01-05", slot: "Dinner", recipeId: recipe.id, expected: null });
+  const meals = Array.from({ length: 7 }, (_, index) => ({ day: `2027-01-0${index + 3}`, slot: "Breakfast", recipeId: recipe.id, expected: null }));
+  const saved = applyFoodChange(data, { type: "meal-week", meals });
+  assert.equal(saved.meals.length, 8);
+  assert.deepEqual(saved.shopping.map((item) => [item.name, item.source]), [["Carrots", "Soup"], ["Onion", "Soup"]]);
+  const cleared = applyFoodChange(saved, { type: "meal-week", meals: [{ ...meals[0], recipeId: null, expected: recipe.id }] });
+  assert.equal(cleared.meals.length, 7);
+  assert.equal(cleared.shopping.length, 2);
+  assert.throws(() => applyFoodChange(saved, { type: "meal-week", meals }), /changed on another device/);
+  assert.equal(data.meals.length, 1);
+});
+
+test("the round clock maps positions to hours and minutes", () => {
+  const at = (turn, radius, options) => clockValue(Math.sin(turn * 2 * Math.PI) * radius, -Math.cos(turn * 2 * Math.PI) * radius, options);
+  const am = { part: "hour", hour: 9, twelve: true }, pm = { ...am, hour: 15 }, full = { ...am, twelve: false }, minute = { part: "minute" };
+  assert.deepEqual([at(0, .8, am), at(.25, .8, am), at(0, .8, pm), at(11 / 12, .8, pm)], [0, 3, 12, 23]);
+  assert.deepEqual([at(0, .8, full), at(.25, .8, full), at(0, .5, full), at(.25, .5, full)], [12, 3, 0, 15]);
+  assert.deepEqual([at(17 / 60, .8, minute), at(17 / 60, .8, { ...minute, exact: true }), at(.995, .8, { ...minute, exact: true })], [15, 17, 0]);
+});
+
+test("the picker month starts on Monday and holds every day once", () => {
+  for (const [year, month, count, lead] of [[2027, 1, 28, 0], [2028, 1, 29, 1], [2027, 7, 31, 6]]) {
+    const cells = monthCells(year, month);
+    assert.equal(cells.length, 42);
+    assert.deepEqual(cells.filter(Boolean).map((date) => date.getDate()), Array.from({ length: count }, (_, index) => index + 1));
+    assert.equal(cells.findIndex(Boolean), lead);
+  }
+});
+
+test("shopping amounts are added up and plain ingredients are listed once", () => {
+  const list = (...lines) => { const items = []; for (const [line, count] of lines) addToShopping(items, line, "Soup", count); return items.map((item) => item.name); };
+  for (const [line, expected] of [
+    ["Rice", "Rice"], ["1 cup rice", "7 cups rice"], ["1/2 cup milk", "3 1/2 cups milk"], ["1½ tsp salt", "10 1/2 tsp salt"], ["400g chicken", "2800g chicken"],
+    ["2 eggs", "14 eggs"], ["2-3 carrots", "14-21 carrots"], ["1 (14 oz) can tomatoes", "7 (14 oz) can tomatoes"], ["0.5 kg flour", "3.5kg flour"],
+    ["Chicken, 500 g", "Chicken, 3500g"], ["Eggs x2", "Eggs ×14"], ["Juice of 1 lemon", "Juice of 1 lemon ×7"], ["1 clove garlic", "7 cloves garlic"], ["1,000 g potatoes", "7000g potatoes"],
+  ]) assert.deepEqual(list([line, 7]), [expected], line);
+  assert.deepEqual(list(["1/3 cup oil", 1], ["2/3 cup Oil", 1]), ["1 cup oil"]);
+  assert.deepEqual(list(["1 onion", 1], ["2 onions", 1]), ["3 onions"]);
+  assert.deepEqual(list(["1 tbsp oil", 1], ["1 tablespoon oil", 1], ["1 cup oil", 1], ["oil", 1]), ["2 tbsp oil", "1 cup oil", "oil"]);
+  assert.deepEqual(list(["Juice of 1 lemon", 2], ["Juice of 1 lemon", 1]), ["Juice of 1 lemon ×3"]);
+  assert.deepEqual(list(["Bread", 1], ["Breadcrumbs", 1]), ["Bread", "Breadcrumbs"]);
+  assert.deepEqual(list(["1 cup rice", 1]), ["1 cup rice"], "a single item keeps its wording");
+  const items = [{ id: "a", name: "Rice", source: "", checked: true }];
+  addToShopping(items, "Rice", "Soup");
+  addToShopping(items, "rice", "Curry");
+  assert.deepEqual(items.map((item) => [item.name, item.source, item.checked]), [["Rice", "", true], ["Rice", "Soup, Curry", false]], "bought items stay as they are");
 });

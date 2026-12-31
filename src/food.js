@@ -1,4 +1,5 @@
 import { DriveSnapshotRepository } from "./drive-snapshot.js";
+import { addToShopping } from "./shopping.js";
 
 const FILE = "food-data.json";
 const SLOTS = new Set(["Breakfast", "Lunch", "Dinner"]);
@@ -74,6 +75,27 @@ function unchanged(actual, expected) {
   }
 }
 
+// Plans one meal and returns its recipe when it is newly planned.
+function setMeal(data, { day, slot, recipeId, expected }) {
+  const current = data.meals.find((meal) => meal.day === day && meal.slot === slot);
+  unchanged(current?.recipeId ?? null, expected);
+  if (!validDate(day) || !SLOTS.has(slot)) throw new Error("Invalid meal slot.");
+  if (current?.recipeId === recipeId || (!current && !recipeId)) return null;
+  data.meals = data.meals.filter((meal) => meal !== current);
+  if (!recipeId) return null;
+  const recipe = data.recipes.find((item) => item.id === recipeId);
+  if (!recipe) throw new Error("That recipe no longer exists.");
+  data.meals.push({ day, slot, recipeId });
+  return recipe;
+}
+
+function shopFor(data, recipe, count = 1) {
+  for (const line of recipe.ingredients.split(/\r?\n/).map((part) => part.trim()).filter(Boolean)) {
+    if (line.length > 500) throw new Error("Each ingredient must be 500 characters or fewer.");
+    addToShopping(data.shopping, line, recipe.name, count);
+  }
+}
+
 export function applyFoodChange(original, change) {
   const data = clone(validateFood(original));
   const find = (items) => items.find((item) => item.id === change.id);
@@ -98,20 +120,8 @@ export function applyFoodChange(original, change) {
       break;
     }
     case "meal": {
-      const current = data.meals.find((meal) => meal.day === change.day && meal.slot === change.slot);
-      unchanged(current?.recipeId ?? null, change.expected);
-      if (!validDate(change.day) || !SLOTS.has(change.slot)) throw new Error("Invalid meal slot.");
-      if (current?.recipeId === change.recipeId || (!current && !change.recipeId)) break;
-      data.meals = data.meals.filter((meal) => meal !== current);
-      if (change.recipeId) {
-        const recipe = data.recipes.find((item) => item.id === change.recipeId);
-        if (!recipe) throw new Error("That recipe no longer exists.");
-        data.meals.push({ day: change.day, slot: change.slot, recipeId: recipe.id });
-        for (const line of recipe.ingredients.split(/\r?\n/).map((part) => part.trim()).filter(Boolean)) {
-          if (line.length > 500) throw new Error("Each ingredient must be 500 characters or fewer.");
-          data.shopping.push({ id: crypto.randomUUID(), name: line, source: recipe.name, checked: false });
-        }
-      }
+      const recipe = setMeal(data, change);
+      if (recipe) shopFor(data, recipe);
       break;
     }
     case "meal-day": {
@@ -127,6 +137,16 @@ export function applyFoodChange(original, change) {
         });
       }
       return updated;
+    }
+    case "meal-week": {
+      if (!Array.isArray(change.meals)) throw new Error("Invalid weekly meal plan.");
+      const planned = new Map();
+      for (const meal of change.meals) {
+        const recipe = setMeal(data, meal);
+        if (recipe) planned.set(recipe, (planned.get(recipe) || 0) + 1);
+      }
+      for (const [recipe, count] of planned) shopFor(data, recipe, count);
+      break;
     }
     case "shopping-add":
       data.shopping.push(change.item);

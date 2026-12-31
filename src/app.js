@@ -9,6 +9,7 @@ import { DEFAULT_REST_SECONDS, GuidedWorkout } from "./guided-workout.js";
 import { LocalSnapshotRepository, LocalTestClient } from "./testing.js";
 import { previewRevision } from "./version.js";
 import { DrivePlannerRepository, emptyPlanner, routineEvent, validatePlanner } from "./planner.js";
+import { installPicker } from "./picker.js";
 import { $, ask, check, esc, icon, iconButton, isDirty, renderInto, segmented, toast } from "./ui.js";
 
 const THEME_KEY = "jarvis-theme";
@@ -782,10 +783,10 @@ function focusCard() {
       <h2 class="focus-title">${esc(task.title || "Untitled task")}</h2><p class="meta">${taskMeta(list, task)}</p>
       <button type="button" class="primary large" data-action="task-toggle" data-list="${esc(ref.listId)}" data-id="${esc(ref.taskId)}" data-key="focus-done">${icon("check")}Done</button>`
     : `<p class="eyebrow">Now</p><h2 class="focus-title">All clear</h2><p class="meta">No open tasks.</p><a class="button" href="#tasks">Add a task</a>`;
-  const rows = chosen.map((item) => {
+  const rows = chosen.map((item, index) => {
     const found = findTask(item), done = found.task?.status === "completed", title = found.task?.title || "Unavailable task";
     return `<li class="row${done ? " done" : ""}">${check(done, `Complete ${title}`, { action: "task-toggle", list: item.listId, id: item.taskId, key: `top:${item.taskId}` })}
-      <span class="row-main">${esc(title)}</span>${iconButton("close", `Remove ${title} from top three`, { action: "priority-remove", list: item.listId, id: item.taskId, key: `top-remove:${item.taskId}` })}</li>`;
+      <span class="row-main">${esc(title)}</span>${index ? iconButton("up", `Move ${title} up`, { action: "priority-up", list: item.listId, id: item.taskId, key: `top-up:${item.taskId}` }) : ""}${iconButton("close", `Remove ${title} from top three`, { action: "priority-remove", list: item.listId, id: item.taskId, key: `top-remove:${item.taskId}` })}</li>`;
   }).join("");
   return `<div class="focus-now">${now}</div>
     <div class="focus-list"><h3>Top three</h3><ul class="rows">${rows}${chosen.length < 3
@@ -1161,7 +1162,8 @@ const mealName = (day, slot) => { const id = mealAt(day, slot); return id ? reci
 function renderFood() {
   if (!state.food) return;
   const tab = state.foodTab;
-  renderInto($("#food-actions"), tab === "recipes" ? `<button type="button" class="primary" data-action="recipe-add" data-key="recipe-add">${icon("plus")}Recipe</button>` : "");
+  renderInto($("#food-actions"), tab === "recipes" ? `<button type="button" class="primary" data-action="recipe-add" data-key="recipe-add">${icon("plus")}Recipe</button>`
+    : tab === "plan" ? `<button type="button" class="primary" data-action="meal-week" data-key="meal-week">${icon("edit")}Plan week</button>` : "");
   const left = state.food.shopping.filter((item) => !item.checked).length;
   renderInto($("#food-content"), `${segmented("Food section", "food-tab", [["plan", "Meal plan"], ["shopping", left ? `Shopping (${left})` : "Shopping"], ["recipes", "Recipes"]], tab)}
     ${tab === "plan" ? mealPlan() : tab === "shopping" ? shoppingList() : recipeList()}`);
@@ -1179,13 +1181,31 @@ function mealPlan() {
     }).join("")}</div>`;
 }
 
+function recipeOptions(current = null) {
+  return `<option value="">Not planned</option>${[...state.food.recipes].sort((a, b) => a.name.localeCompare(b.name)).map((recipe) =>
+    `<option value="${esc(recipe.id)}"${current === recipe.id ? " selected" : ""}>${esc(recipe.name)}</option>`).join("")}`;
+}
+
+// All three meals live in one form, so switching between them keeps every choice until Save all.
+function openMealWeek() {
+  if (!state.food) throw new Error("Food data is not ready. Refresh and try again.");
+  const days = Array.from({ length: 7 }, (_, index) => addDays(state.week, index));
+  openEditor("food", `${monthDay(days[0])} – ${monthDay(days[6])}`, state.food.recipes.length ? `<form data-form="meal-week">
+    ${segmented("Meal", "meal-slot", SLOTS.map((slot) => [slot, slot]), SLOTS[0])}
+    ${SLOTS.map((slot, index) => `<div class="week-meals" data-slot="${slot}"${index ? " hidden" : ""}>
+      <label class="every-day">Every day <select data-every-day><option value="" disabled selected>Choose…</option>${recipeOptions().replace('value=""', 'value="none"')}</select></label>
+      ${days.map((date) => { const day = localDate(date), current = mealAt(day, slot); return `<label>${esc(shortDate(date))} <select name="${slot}:${day}" data-expected="${esc(current || "")}">${recipeOptions(current)}</select></label>`; }).join("")}</div>`).join("")}
+    <p class="hint">Ingredients for new meals go on your shopping list.</p>${actions(saveButton("Save all"))}</form>`
+    : noRecipes());
+}
+
+const noRecipes = () => `<p class="empty">Save a recipe first, then plan it here.</p>${actions(`<button type="button" class="primary" data-action="recipe-add">${icon("plus")}Recipe</button>`)}`;
+
 function openMeals(day) {
   if (!state.food) throw new Error("Food data is not ready. Refresh and try again.");
-  const recipes = [...state.food.recipes].sort((a, b) => a.name.localeCompare(b.name));
-  openEditor("food", shortDate(parseDate(day)), recipes.length ? `<form data-form="meal-day" data-day="${esc(day)}">${SLOTS.map((slot) => `<label>${slot} <select name="${slot}"><option value="">Not planned</option>${recipes.map((recipe) =>
-      `<option value="${esc(recipe.id)}"${mealAt(day, slot) === recipe.id ? " selected" : ""}>${esc(recipe.name)}</option>`).join("")}</select></label>`).join("")}
+  openEditor("food", shortDate(parseDate(day)), state.food.recipes.length ? `<form data-form="meal-day" data-day="${esc(day)}">${SLOTS.map((slot) => `<label>${slot} <select name="${slot}">${recipeOptions(mealAt(day, slot))}</select></label>`).join("")}
     <p class="hint">Ingredients for new meals go on your shopping list.</p>${actions(saveButton())}</form>`
-    : `<p class="empty">Save a recipe first, then plan it here.</p>${actions(`<button type="button" class="primary" data-action="recipe-add">${icon("plus")}Recipe</button>`)}`);
+    : noRecipes());
 }
 
 function shoppingList() {
@@ -1731,12 +1751,23 @@ const forms = {
     await saveFood({ type: "recipe-edit", id: expected.id, expected, recipe: savedRecipe(values, expected.id) });
     finishEditor();
   },
+  "meal-week": async (form) => {
+    const before = state.food.shopping;
+    const meals = [...form.querySelectorAll("select[name]")].filter((select) => select.value !== select.dataset.expected).map((select) => {
+      const [slot, day] = select.name.split(":");
+      return { day, slot, recipeId: select.value || null, expected: select.dataset.expected || null };
+    });
+    if (meals.length) await saveFood({ type: "meal-week", meals });
+    finishEditor();
+    const note = shoppingNote(before);
+    if (meals.length) toast(`Week saved${note && `, ${note}`}`);
+  },
   "meal-day": async (form, values) => {
-    const { day } = form.dataset, before = state.food.shopping.length;
+    const { day } = form.dataset, before = state.food.shopping;
     await saveFood({ type: "meal-day", day, meals: SLOTS.map((slot) => ({ slot, recipeId: values[slot] || null, expected: mealAt(day, slot) })) });
     finishEditor();
-    const added = state.food.shopping.length - before;
-    if (added) toast(`${plural(added, "ingredient")} added to shopping`);
+    const note = shoppingNote(before);
+    if (note) toast(note[0].toUpperCase() + note.slice(1));
   },
   "shopping-add": async (form, values) => {
     const name = requireText(values.name, "Shopping item", 500);
@@ -1752,6 +1783,12 @@ const forms = {
     finishEditor();
   },
 };
+
+// Ingredients already on the list only have their amounts raised.
+function shoppingNote(before) {
+  const now = state.food.shopping, added = now.length - before.length;
+  return added > 0 ? `${plural(added, "ingredient")} added to shopping` : now.some((item, index) => item.name !== before[index]?.name) ? "shopping amounts updated" : "";
+}
 
 const planText = (value) => requireText(String(value || "").replace(/\s+/g, " "), "Goal", 1000);
 const taskBody = (values) => ({ title: requireText(values.title, "Task title", 1024), due: values.due ? `${localDate(parseDate(values.due))}T00:00:00.000Z` : null });
@@ -2015,6 +2052,10 @@ const handlers = {
     updatePlanner((data) => { data.daily = { date: localDate(today()), tasks: [...chosen, { listId: list, taskId: id }] }; });
     finishEditor();
   },
+  "priority-up": ({ list, id }) => updatePlanner((data) => {
+    const tasks = todaysPriorities(), index = tasks.findIndex((ref) => ref.listId === list && ref.taskId === id);
+    if (index > 0) data.daily = { date: localDate(today()), tasks: tasks.toSpliced(index - 1, 2, tasks[index], tasks[index - 1]) };
+  }),
   "priority-remove": ({ list, id }) => updatePlanner((data) => {
     data.daily = { date: localDate(today()), tasks: todaysPriorities().filter((ref) => ref.listId !== list || ref.taskId !== id) };
   }),
@@ -2118,6 +2159,11 @@ const handlers = {
   "week-next": () => changeWeek(addDays(state.week, 7)),
   "week-today": () => changeWeek(monday(today())),
   "meal-edit": ({ day }) => openMeals(day),
+  "meal-week": openMealWeek,
+  "meal-slot": ({ value }, button) => {
+    for (const tab of button.parentElement.children) tab.setAttribute("aria-pressed", tab === button);
+    for (const panel of button.closest("form").querySelectorAll("[data-slot]")) panel.hidden = panel.dataset.slot !== value;
+  },
   "recipe-add": () => { if (!state.food) throw new Error("Food data is not ready. Refresh and try again."); openRecipeForm(); },
   "recipe-open": ({ id }) => openRecipe(id),
   "recipe-edit": ({ id }) => openRecipeForm(findRecipe(id)),
@@ -2217,6 +2263,7 @@ for (const dialog of document.querySelectorAll("dialog")) {
     dialog.addEventListener("pointerdown", (event) => { if (event.target === dialog) requestClose(dialog); });
   }
 }
+installPicker();
 $("#editor-dialog").addEventListener("close", () => {
   const key = state.openerKey;
   Object.assign(state, { editor: null, afterEditor: null, openerKey: null });
@@ -2229,7 +2276,13 @@ $("#editor-dialog").addEventListener("close", () => {
 $("#session-dialog").addEventListener("close", () => { stopSessionClock(); state.guidedWorkout = null; $("#session-body").replaceChildren(); });
 
 $("#editor-body").addEventListener("change", (event) => {
-  const { target } = event, form = target.closest("form");
+  const { target } = event, form = target.closest("form"), week = target.closest(".week-meals");
+  if (week) {
+    const everyDay = week.querySelector("[data-every-day]");
+    if (target === everyDay) for (const select of week.querySelectorAll("select[name]")) select.value = target.value === "none" ? "" : target.value;
+    else everyDay.value = "";
+    return;
+  }
   if (!form?.elements.start || !form.elements.end) return;
   const { start, end } = form.elements;
   if (target.name === "allDay") {
