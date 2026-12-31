@@ -197,9 +197,17 @@ dialog::backdrop { background: rgba(28, 37, 65, .48); }
 .recipe-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .fitness-workouts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 14px; margin-top: 14px; }
 .fitness-exercise { padding: 10px 0; border-top: 1px solid var(--line); }
-.fitness-sets li { padding: 8px 0; border-top: 1px solid var(--line); }
-.fitness-sets .task-actions { margin-top: 4px; }
-.fitness-notes { white-space: pre-wrap; }
+.fitness-set-builder { margin: 12px 0 6px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, .42); }
+.fitness-set-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; }
+.fitness-set-fields label { min-width: 0; margin: 0; }
+.fitness-set-builder > button { margin-top: 2px; }
+.fitness-set-summary { margin-top: 8px; padding: 9px 11px; border-radius: 10px; background: var(--accent-soft); }
+.fitness-set-controls { margin-top: 8px; }
+.fitness-set-controls summary { cursor: pointer; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.fitness-session-progress { margin: 18px 0 4px; }
+.fitness-session-timer { margin: 12px 0; font-size: clamp(2.5rem, 8vw, 4rem); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.fitness-session-detail { overflow-wrap: anywhere; }
 .finance-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
 .finance-stat { padding: 14px; border: 1px solid #dce5e2; border-radius: 14px; background: rgba(255, 255, 255, .72); }
 .finance-stat strong { display: block; margin-top: 3px; color: #245b49; font-size: 1.18rem; }
@@ -328,6 +336,7 @@ button.finance-stat-toggle:not(:disabled):hover, html[data-theme="dark"] button.
 }
 @media (max-width: 650px) {
   main { padding: 12px 14px 30px; }
+  .fitness-set-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .topbar { padding: 11px 14px; border-radius: 16px; }
   .topbar nav a { padding: 7px; }
   .homepage-grid > section { grid-column: 1 / -1; grid-row: auto; }
@@ -663,4 +672,64 @@ html[data-theme="dark"] button.finance-stat-toggle:focus-visible { outline-color
 @media (max-width: 800px) {
   html[data-theme="dark"] .topbar nav { scrollbar-color: #3a9eba transparent; }
   html[data-theme="dark"] .topbar nav::-webkit-scrollbar-thumb { background: #3a9eba; }
+}
+
+/* Keep navigation and secondary controls quiet without hiding status or actions. */
+.topbar { gap: 12px; }
+.topbar nav { flex-wrap: nowrap; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.topbar nav a { flex: none; padding-inline: 9px; }
+.topbar-actions { margin-left: auto; }
+.account-menu { position: relative; margin: 0; }
+.account-menu > summary, .sync-options > summary, .calendar-jump > summary {
+  display: flex; align-items: center; min-height: 44px; padding: 8px 11px;
+  border: 1px solid var(--line); border-radius: 10px; color: var(--muted);
+  font-size: .85rem; list-style: none;
+}
+.account-menu > summary::-webkit-details-marker, .sync-options > summary::-webkit-details-marker,
+.calendar-jump > summary::-webkit-details-marker { display: none; }
+.account-menu > summary:hover, .sync-options > summary:hover, .calendar-jump > summary:hover {
+  color: var(--ink); border-color: var(--violet);
+}
+.account-menu-panel {
+  position: absolute; z-index: 20; top: calc(100% + 6px); right: 0;
+  display: grid; gap: 8px; width: 230px; padding: 12px;
+  background: var(--glass); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .24);
+}
+.account-menu-panel button { text-align: left; }
+.account-menu-panel span { overflow-wrap: anywhere; }
+.section-header .food-status { margin-left: auto; padding: 0; }
+.section-header .sync-options[open] { flex-basis: auto; }
+.sync-options > summary { justify-content: center; gap: 1px; width: 44px; height: 44px; padding: 4px; }
+.sync-cog { width: 20px; height: 20px; flex: none; }
+.sync-chevron { width: 12px; height: 12px; flex: none; }
+.sync-options[open] > summary { margin-left: auto; }
+.sync-options[open] .sync-chevron { transform: rotate(180deg); }
+.sync-menu { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.section-header:has(.sync-options[open]) .food-status { flex-basis: 100%; }
+.section-header .sync-options[open] { width: 100%; }
+.sync-status { flex: 1 1 150px; }
+.hero { padding-block: 26px 20px; }
+.hero h1 { font-size: clamp(1.7rem, 2.7vw, 2.25rem); }
+.priority-count { color: var(--muted); font-size: .8rem; font-weight: 500; }
+.priority-add { display: flex; align-items: end; gap: 8px; }
+.priority-add label { flex: 1; min-width: 0; }
+.priority-add select { margin-bottom: 0; }
+.food-help, .section-help { margin: 0 0 12px; font-size: .85rem; }
+.section-help p { margin: 6px 0; }
+.calendar-jump { margin: 0; }
+.calendar-jump .calendar-date { margin-top: 8px; }
+html[data-theme="dark"] .account-menu-panel { background: #111c31; }
+html[data-theme="dark"] .fitness-set-builder { background: rgba(15, 25, 43, .6); }
+@media (max-width: 1000px) {
+  .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; }
+  .topbar .brand { grid-column: 1; grid-row: 1; }
+  .topbar-actions { grid-column: 2; grid-row: 1; }
+  .topbar nav { grid-column: 1 / -1; grid-row: 2; }
+  .hero[id], .homepage-grid > section { scroll-margin-top: 126px; }
+}
+@media (max-width: 650px) {
+  .hero { align-items: flex-start; }
+  .section-header .food-status { margin-left: 0; }
+  .sync-status { flex-basis: 100%; order: 2; }
 }

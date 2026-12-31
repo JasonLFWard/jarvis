@@ -38,6 +38,10 @@ storage. Recipe-link imports still contact the external recipe service. Exit
 testing mode to return to sign-in. Test mode is not shown on the published site.
 The manually created preview below does not include Git revision information.
 
+On the dashboard, **Settings** contains the theme and sign-out controls. Each
+data section shows its sync status beside its heading; the sync-options cog contains
+sync, refresh, and any conflict-recovery actions.
+
 1. Install [Node.js](https://nodejs.org/) 20 or newer, Python 3 with the Windows
    Python launcher (`py`), and Git. Open PowerShell in the repository folder and
    check the tools:
@@ -229,9 +233,20 @@ Unsubmitted edits are not synced.
 
 ## Fitness
 
-Create workouts, add exercises and add individual sets. Each set can contain
-reps, weight in pounds or kilograms, duration in seconds, and notes. Edit or
-delete workouts, exercises and sets from the Fitness section.
+Create workouts and exercises, then add sets together with reps, weight, and an
+optional duration. The compact set summary has an **Edit set details** control
+for editing individual sets, including duration and notes. Set a rest time for
+each exercise when adding or editing it; older exercises default to 60 seconds.
+
+**Start session** guides you through the workout in this tab. Choose manual
+(complete each set yourself), timed intervals (every set needs a positive
+duration), or mixed (sets with positive durations are timed; the rest are
+manual). The exercise's rest follows each set except the final one; skip it if
+needed. Start the next set when ready, so a background tab never starts
+exercises unattended. Pause and resume stop and restart the clock. Timers use
+elapsed time and catch up when the tab becomes active. Session progress is not
+saved and ends when the session is closed, the page is reloaded, or you sign
+out; the saved workout is not changed.
 
 **Schedule** creates a timed event on the primary Google Calendar, using the
 workout's name and the device's local time zone. Multiple events can be

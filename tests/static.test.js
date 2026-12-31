@@ -6,6 +6,7 @@ import { importRecipe } from "../src/recipe-import.js";
 import { resizeColumns } from "../src/layout.js";
 import { DriveFinancesRepository, emptyFinances, fiveYearPlanText, validateFinances } from "../src/finances.js";
 import { DriveFitnessRepository, applyFitnessChange, emptyFitness, validateFitness } from "../src/fitness.js";
+import { DEFAULT_REST_SECONDS, GuidedWorkout } from "../src/guided-workout.js";
 import { LocalSnapshotRepository, LocalTestClient } from "../src/testing.js";
 import { DrivePlannerRepository, emptyPlanner, routineEvent, validatePlanner } from "../src/planner.js";
 
@@ -25,13 +26,15 @@ test("routine export creates a weekly series on selected days with local times a
   const previous = process.env.TZ;
   process.env.TZ = "America/New_York";
   try {
-    const routine = { id: "routine", name: "Evening", start: "23:00", end: "01:00", days: [1, 3], steps: ["Prepare", "Rest"], progress: null };
+    const routine = { id: "routine", name: "Evening", start: "23:00", end: "01:00", days: [1, 3], steps: ["Prepare", "Rest"], progress: null, colorId: "10" };
     const body = routineEvent(routine, "2027-01-05", "America/New_York");
     assert.equal(body.start.dateTime, "2027-01-06T23:00:00-05:00");
     assert.equal(body.end.dateTime, "2027-01-07T01:00:00-05:00");
     assert.equal(body.start.timeZone, "America/New_York");
     assert.deepEqual(body.recurrence, ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE"]);
     assert.equal(body.description, "- Prepare\n- Rest");
+    assert.equal(body.colorId, "10");
+    assert.throws(() => routineEvent({ ...routine, colorId: "99" }, "2027-01-05", "UTC"), /invalid/);
     assert.throws(() => routineEvent({ ...routine, days: [] }, "2027-01-05", "UTC"), /invalid/);
     assert.throws(() => routineEvent(routine, "2027-02-31", "UTC"), /valid start date/);
   } finally {
@@ -117,6 +120,26 @@ test("bulk recurring deletion stops on failure and reports confirmed progress", 
   assert.deepEqual(deleted, ["one"]);
   const auth = new GoogleAuthorizationError("expired", client);
   await assert.rejects(deleteRecurringEvents({ async event() { throw auth; } }, selected, "series", () => {}), (error) => error === auth);
+});
+
+test("calendar event color updates send the Google event colorId and can update a recurring master", async () => {
+  const calls = [];
+  const client = new GoogleClient("token", 3600, async (url, options) => {
+    calls.push({ url, method: options.method, body: options.body });
+    return new Response(JSON.stringify({ id: "series/a", colorId: "10" }), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+  await client.event("edit", "series/a", { colorId: "10" });
+  assert.equal(calls[0].method, "PATCH");
+  assert.match(calls[0].url, /\/events\/series%2Fa$/);
+  assert.equal(JSON.parse(calls[0].body).colorId, "10");
+
+  const storage = memoryStorage();
+  const local = new LocalTestClient(storage);
+  await local.event("create", null, { ...routineEvent({ id: "r", name: "Color test", start: "09:00", end: "10:00", days: [1], steps: [], progress: null }, "2027-01-04", "UTC"), colorId: "1" });
+  const [master] = await local.loadEvents();
+  await local.event("edit", master.id, { colorId: "10" });
+  const start = new Date(2027, 0, 4), end = new Date(2027, 0, 11);
+  assert.ok((await local.loadEvents(start, end)).every((event) => event.colorId === "10"));
 });
 
 test("bulk recurring deletion sends one DELETE per series to Google Calendar", async () => {
@@ -410,6 +433,18 @@ test("fitness workouts support exercises and independently editable sets without
   assert.deepEqual(deleted.workouts[0].exercises, []);
 });
 
+test("fitness set builder creates the requested number of matching sets", () => {
+  const data = { version: 1, workouts: [{ id: "w", name: "Workout", exercises: [{ id: "e", name: "Bench", sets: [] }] }] };
+  const setTemplate = { reps: 10, weight: 60, unit: "lb", duration: null, notes: "" };
+  const sets = Array.from({ length: 3 }, (_, index) => ({ id: `s${index}`, ...setTemplate }));
+  const updated = applyFitnessChange(data, { type: "set-add-many", workoutId: "w", exerciseId: "e", count: 3, sets });
+  assert.equal(updated.workouts[0].exercises[0].sets.length, 3);
+  assert.ok(updated.workouts[0].exercises[0].sets.every((set) => set.reps === 10 && set.weight === 60 && set.unit === "lb"));
+  assert.throws(() => applyFitnessChange(data, { type: "set-add-many", workoutId: "w", exerciseId: "e", count: 2, sets }), /Invalid set count/);
+  const cleared = applyFitnessChange(updated, { type: "sets-clear", workoutId: "w", exerciseId: "e" });
+  assert.deepEqual(cleared.workouts[0].exercises[0].sets, []);
+});
+
 test("fitness rejects invalid and empty sets and missing workouts", () => {
   const data = { version: 1, workouts: [{ id: "w", name: "Workout", exercises: [{ id: "e", name: "Run", sets: [] }] }] };
   const set = { id: "s", reps: null, weight: null, unit: "lb", duration: null, notes: "" };
@@ -417,6 +452,101 @@ test("fitness rejects invalid and empty sets and missing workouts", () => {
   assert.throws(() => applyFitnessChange(data, { type: "set-add", workoutId: "w", exerciseId: "e", set: { ...set, duration: -1 } }), /invalid set/);
   assert.throws(() => applyFitnessChange(data, { type: "workout-edit", workoutId: "missing", name: "Updated" }), /not found/);
   assert.equal(validateFitness(applyFitnessChange(data, { type: "set-add", workoutId: "w", exerciseId: "e", set: { ...set, notes: "Warm-up" } })).workouts[0].exercises[0].sets.length, 1);
+});
+
+test("fitness keeps legacy exercises valid and saves per-exercise rest", () => {
+  const data = { version: 1, workouts: [{ id: "w", name: "Workout", exercises: [{ id: "e", name: "Squat", sets: [] }] }] };
+  assert.equal(validateFitness(data), data);
+  const edited = applyFitnessChange(data, { type: "exercise-edit", workoutId: "w", exerciseId: "e", name: "Squat", restSeconds: 0 });
+  assert.equal(edited.workouts[0].exercises[0].restSeconds, 0);
+  assert.equal(data.workouts[0].exercises[0].restSeconds, undefined);
+  for (const value of [-1, 1.5, 3601, null]) {
+    assert.throws(() => applyFitnessChange(data, { type: "exercise-edit", workoutId: "w", exerciseId: "e", name: "Squat", restSeconds: value }), /invalid exercise/);
+  }
+});
+
+function guidedFixture() {
+  return { id: "w", name: "Workout", exercises: [
+    { id: "e1", name: "Squat", restSeconds: 10, sets: [
+      { id: "s1", reps: 8, weight: 40, unit: "lb", duration: 5, notes: "" },
+      { id: "s2", reps: 10, weight: 40, unit: "lb", duration: null, notes: "" },
+    ] },
+    { id: "e2", name: "Plank", restSeconds: 0, sets: [
+      { id: "s3", reps: null, weight: null, unit: "lb", duration: 3, notes: "" },
+    ] },
+  ] };
+}
+
+test("guided modes require sets and timed intervals require every duration", () => {
+  const workout = guidedFixture();
+  assert.throws(() => new GuidedWorkout({ id: "w", name: "Empty", exercises: [] }, "manual", 0), /at least one set/);
+  assert.throws(() => new GuidedWorkout(workout, "timed", 0), /Squat, set 2/);
+  assert.throws(() => new GuidedWorkout(workout, "unknown", 0), /mode/);
+  delete workout.exercises[0].restSeconds;
+  assert.equal(new GuidedWorkout(workout, "manual", 0).current.restSeconds, DEFAULT_REST_SECONDS);
+  workout.exercises[0].sets[1].duration = 0;
+  assert.throws(() => new GuidedWorkout(workout, "timed", 0), /Squat, set 2/);
+});
+
+test("mixed guided sessions use deadlines, stop after rest and preserve the workout", () => {
+  const workout = guidedFixture();
+  const original = structuredClone(workout);
+  const session = new GuidedWorkout(workout, "mixed", 1000);
+  session.sync(5999);
+  assert.equal(session.phase, "set");
+  session.sync(10000);
+  assert.equal(session.phase, "rest");
+  assert.equal(session.remaining(10000), 6000);
+  session.sync(40000);
+  assert.equal(session.phase, "ready");
+  assert.equal(session.index, 0);
+  session.startNext(41000);
+  assert.equal(session.isTimed(), false);
+  assert.equal(session.remaining(50000), null);
+  session.finishSet(50000);
+  session.skipRest();
+  session.startNext(51000);
+  assert.equal(session.current.exercise, "Plank");
+  session.sync(60000);
+  assert.equal(session.phase, "complete");
+  assert.equal(session.elapsed(90000), 53000);
+  assert.deepEqual(workout, original);
+});
+
+test("guided timers pause and resume, support manual mode and skip zero rest", () => {
+  const workout = guidedFixture();
+  workout.exercises[0].restSeconds = 0;
+  const session = new GuidedWorkout(workout, "mixed", 0);
+  session.pause(2000);
+  assert.equal(session.remaining(8000), 3000);
+  assert.equal(session.elapsed(8000), 2000);
+  session.resume(12000);
+  session.sync(14999);
+  assert.equal(session.phase, "set");
+  session.sync(15000);
+  assert.equal(session.phase, "ready");
+  session.startNext(16000);
+  session.finishSet(17000);
+  assert.equal(session.phase, "ready");
+  const manual = new GuidedWorkout(workout, "manual", 0);
+  manual.sync(100000);
+  assert.equal(manual.phase, "set");
+  manual.finishSet(100000);
+  assert.equal(manual.phase, "ready");
+});
+
+test("guided rest pauses without losing time and resumes to a ready state", () => {
+  const session = new GuidedWorkout(guidedFixture(), "manual", 1000);
+  session.finishSet(3000);
+  session.pause(5000);
+  assert.equal(session.remaining(50000), 8000);
+  session.resume(20000);
+  session.sync(27999);
+  assert.equal(session.phase, "rest");
+  session.sync(28000);
+  assert.equal(session.phase, "ready");
+  assert.equal(session.elapsed(28000), 12000);
+  assert.throws(() => session.skipRest(), /no rest period/);
 });
 
 test("fitness Drive sync uses app data and retains pending changes on conflicts", async () => {

@@ -11,6 +11,7 @@
   <script type="module" src="src/app.js"></script>
 </head>
 <body>
+<svg aria-hidden="true" focusable="false" style="display:none" xmlns="http://www.w3.org/2000/svg"><symbol id="sync-cog-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.42 2.45-.08-.02a1.7 1.7 0 0 0-1.8.65l-.05.07h-2.84l-.02-.08a1.7 1.7 0 0 0-1.59-1.09 1.7 1.7 0 0 0-1.59 1.09l-.02.08H7.55l-.05-.07a1.7 1.7 0 0 0-1.8-.65l-.08.02-1.42-2.45.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.42-1.21l-.08-.01v-2.84l.08-.01A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.88l-.06-.06 1.42-2.45.08.02a1.7 1.7 0 0 0 1.8-.65l.05-.07h2.84l.02.08A1.7 1.7 0 0 0 12 5.08a1.7 1.7 0 0 0 1.59-1.09l.02-.08h2.84l.05.07a1.7 1.7 0 0 0 1.8.65l.08-.02 1.42 2.45-.06.06A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.42 1.21l.08.01v2.84l-.08.01A1.7 1.7 0 0 0 19.4 15Z"></path></symbol></svg>
 <main>
   <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
   <section id="login" class="login">
@@ -23,8 +24,7 @@
         <button class="primary" type="submit">Continue with Google</button>
       </form>
       <button type="button" id="test-mode-button" data-action="test-mode" hidden>Try local testing mode</button>
-      <p class="muted small" id="test-mode-help" hidden>Test data stays in this browser and does not use Google.</p>
-      <p class="muted small">Connect your Google account to access your own tasks, calendar and private food data.</p>
+      <p class="muted small" id="test-mode-help" hidden>Test data stays in this browser.</p>
       <p class="muted small" data-preview-version></p>
       <button type="button" class="theme-toggle" data-action="theme-toggle">Light mode</button>
     </div>
@@ -34,9 +34,9 @@
   <header class="topbar">
     <a class="brand" href="#overview" aria-label="Jarvis dashboard"><span class="brand-mark" aria-hidden="true">J</span><strong>Jarvis<span class="brand-dot">.</span></strong></a>
     <nav aria-label="Dashboard sections"><a href="#overview">Overview</a><a href="#tasks">Tasks</a><a href="#calendar">Calendar</a><a href="#routines">Routines</a><a href="#food">Food</a><a href="#finances">Finances</a><a href="#fitness">Fitness</a></nav>
-    <div class="topbar-actions"><span class="small" data-preview-version></span><button type="button" class="theme-toggle" data-action="theme-toggle">Light mode</button><button type="button" data-action="google-disconnect">Sign out</button></div>
+    <div class="topbar-actions"><details class="account-menu"><summary>Settings</summary><div class="account-menu-panel"><button type="button" class="theme-toggle" data-action="theme-toggle">Light mode</button><button type="button" data-action="google-disconnect">Sign out</button><span class="small muted" data-preview-version></span></div></details></div>
   </header>
-  <div id="test-mode-notice" class="notice" role="status" hidden>Local testing mode: data stays in this browser, separate from Google. Nothing syncs to your Google account.</div>
+  <div id="test-mode-notice" class="notice" role="status" hidden>Local testing mode · Data stays in this browser, separate from Google.</div>
   <div class="hero" id="overview"><h1>Dashboard</h1><div class="hero-actions"><span id="today" class="date-badge"></span><button type="button" data-action="layout-toggle" aria-pressed="false">Customize homepage</button></div></div>
   <p id="layout-help" class="small muted" hidden>Drag a title to move a section. Drag its edges or corners to resize it, or use the keyboard controls. Widths snap to the grid. Changes are saved in this browser.</p>
   <div class="homepage-grid" id="homepage-grid">
@@ -46,8 +46,8 @@
     <section id="calendar"><div class="section-inner"><h2 class="section-title">Calendar</h2><div id="calendar-content" class="content muted">Connect Google to see events.</div></div></section>
     <section id="routines">
     <div class="section-inner">
-    <div class="section-header"><h2 class="section-title">Routines</h2><span id="planner-status" class="sync-status muted" role="status" aria-live="polite">Connect Google to manage routines.</span></div>
-    <div class="food-status"><div class="food-status-actions"><button type="button" data-action="planner-sync">Sync now</button><details class="sync-options"><summary>Sync options</summary><p class="small muted">Refresh data, or export and discard pending changes if there is a conflict.</p><div class="toolbar"><button type="button" data-action="planner-refresh">Refresh planner data</button><button type="button" data-action="planner-export">Export pending changes</button><button type="button" class="danger" data-action="planner-discard">Discard pending changes</button></div></details></div></div>
+    <div class="section-header"><h2 class="section-title">Routines</h2><span id="planner-status" class="sync-status muted" role="status" aria-live="polite">Connect Google to manage routines.</span>
+    <div class="food-status"><details class="sync-options"><summary aria-label="Routine sync options" title="Routine sync options"><svg class="sync-cog" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#sync-cog-icon"></use></svg><svg class="sync-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"></path></svg></summary><div class="sync-menu"><button type="button" data-action="planner-sync">Sync now</button><button type="button" data-action="planner-refresh">Refresh planner data</button><button type="button" data-action="planner-export">Export pending changes</button><button type="button" class="danger" data-action="planner-discard">Discard pending changes</button></div></details></div></div>
     <div id="routines-content" class="content muted">Connect Google to manage routines.</div>
     <dialog id="routine-dialog" aria-labelledby="routine-dialog-title">
       <div class="dialog-heading"><h2 id="routine-dialog-title"></h2><button type="button" data-action="routine-dialog-close" aria-label="Close routine dialog">×</button></div>
@@ -57,26 +57,31 @@
     </section>
     <section id="food">
     <div class="section-inner">
-    <div class="section-header"><h2 class="section-title">Food</h2><span id="food-status" class="sync-status muted" role="status" aria-live="polite">Loading food data...</span></div>
-    <div class="food-status"><div class="food-status-actions"><button type="button" data-action="food-sync">Sync now</button><details class="sync-options"><summary>Sync options</summary><p class="small muted">Refresh from Drive, or export and discard pending changes if there is a conflict.</p><div class="toolbar"><button type="button" data-action="food-refresh">Refresh food data</button><button type="button" data-action="food-export">Export pending changes</button><button type="button" class="danger" data-action="food-discard">Discard pending changes</button></div></details></div></div>
+    <div class="section-header"><h2 class="section-title">Food</h2><span id="food-status" class="sync-status muted" role="status" aria-live="polite">Loading food data...</span>
+    <div class="food-status"><details class="sync-options"><summary aria-label="Food sync options" title="Food sync options"><svg class="sync-cog" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#sync-cog-icon"></use></svg><svg class="sync-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"></path></svg></summary><div class="sync-menu"><button type="button" data-action="food-sync">Sync now</button><button type="button" data-action="food-refresh">Refresh food data</button><button type="button" data-action="food-export">Export pending changes</button><button type="button" class="danger" data-action="food-discard">Discard pending changes</button></div></details></div></div>
     <div id="food-content" class="content muted">Loading food data...</div>
     </div>
     </section>
     <section id="finances">
     <div class="section-inner">
-    <div class="section-header"><h2 class="section-title">Finances</h2><span id="finance-status" class="sync-status muted" role="status" aria-live="polite">Loading finances...</span></div>
-    <div class="food-status"><div class="food-status-actions"><button type="button" data-action="finance-sync">Sync now</button><button type="button" data-action="finance-refresh">Refresh</button></div></div>
+    <div class="section-header"><h2 class="section-title">Finances</h2><span id="finance-status" class="sync-status muted" role="status" aria-live="polite">Loading finances...</span>
+    <div class="food-status"><details class="sync-options"><summary aria-label="Finance sync options" title="Finance sync options"><svg class="sync-cog" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#sync-cog-icon"></use></svg><svg class="sync-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"></path></svg></summary><div class="sync-menu"><button type="button" data-action="finance-sync">Sync now</button><button type="button" data-action="finance-refresh">Refresh</button></div></details></div></div>
     <div id="finances-content" class="content muted">Loading finances...</div>
     </div>
     </section>
     <section id="fitness">
     <div class="section-inner">
-    <div class="section-header"><h2 class="section-title">Fitness</h2><span id="fitness-status" class="sync-status muted" role="status" aria-live="polite">Loading fitness data...</span></div>
-    <div class="food-status"><div class="food-status-actions"><button type="button" data-action="fitness-sync">Sync now</button><details class="sync-options"><summary>Sync options</summary><p class="small muted">Refresh from Drive, or export and discard pending changes if there is a conflict.</p><div class="toolbar"><button type="button" data-action="fitness-refresh">Refresh fitness data</button><button type="button" data-action="fitness-export">Export pending changes</button><button type="button" class="danger" data-action="fitness-discard">Discard pending changes</button></div></details></div></div>
+    <div class="section-header"><h2 class="section-title">Fitness</h2><span id="fitness-status" class="sync-status muted" role="status" aria-live="polite">Loading fitness data...</span>
+    <div class="food-status"><details class="sync-options"><summary aria-label="Fitness sync options" title="Fitness sync options"><svg class="sync-cog" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#sync-cog-icon"></use></svg><svg class="sync-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"></path></svg></summary><div class="sync-menu"><button type="button" data-action="fitness-sync">Sync now</button><button type="button" data-action="fitness-refresh">Refresh fitness data</button><button type="button" data-action="fitness-export">Export pending changes</button><button type="button" class="danger" data-action="fitness-discard">Discard pending changes</button></div></details></div></div>
     <div id="fitness-content" class="content muted">Loading fitness data...</div>
     <dialog id="fitness-dialog" aria-labelledby="fitness-dialog-title">
       <div class="dialog-heading"><h2 id="fitness-dialog-title"></h2><button type="button" data-action="fitness-dialog-close" aria-label="Close fitness dialog">×</button></div>
       <div id="fitness-dialog-body"></div>
+    </dialog>
+    <dialog id="fitness-session-dialog" aria-labelledby="fitness-session-title">
+      <div class="dialog-heading"><h2 id="fitness-session-title"></h2><button type="button" data-action="fitness-session-close" aria-label="Close workout session">×</button></div>
+      <p id="fitness-session-announcement" class="sr-only" role="status" aria-live="polite"></p>
+      <div id="fitness-session-body"></div>
     </dialog>
     </div>
     </section>

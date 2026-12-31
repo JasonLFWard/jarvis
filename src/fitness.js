@@ -21,7 +21,9 @@ export function validateFitness(data) {
     const exercises = new Set();
     for (const exercise of workout.exercises) {
       if (!exercise || !text(exercise.id, 100, true) || exercises.has(exercise.id) ||
-          !text(exercise.name, 200, true) || !Array.isArray(exercise.sets)) {
+          !text(exercise.name, 200, true) || !Array.isArray(exercise.sets) ||
+          (exercise.restSeconds !== undefined &&
+            (!Number.isInteger(exercise.restSeconds) || exercise.restSeconds < 0 || exercise.restSeconds > 3600))) {
         throw new Error("Fitness data contains an invalid exercise.");
       }
       exercises.add(exercise.id);
@@ -53,9 +55,20 @@ export function applyFitnessChange(original, change) {
     else {
       const exercise = workout.exercises.find((item) => item.id === change.exerciseId);
       if (!exercise) throw new Error("Exercise not found. Refresh fitness data.");
-      if (change.type === "exercise-edit") exercise.name = change.name;
+      if (change.type === "exercise-edit") {
+        exercise.name = change.name;
+        if (change.restSeconds !== undefined) exercise.restSeconds = change.restSeconds;
+      }
       else if (change.type === "exercise-delete") workout.exercises = workout.exercises.filter((item) => item.id !== exercise.id);
       else if (change.type === "set-add") exercise.sets.push(structuredClone(change.set));
+      else if (change.type === "set-add-many") {
+        if (!Number.isInteger(change.count) || change.count < 1 || change.count > 100 ||
+            !Array.isArray(change.sets) || change.sets.length !== change.count) {
+          throw new Error("Invalid set count.");
+        }
+        for (const set of change.sets) exercise.sets.push(structuredClone(set));
+      }
+      else if (change.type === "sets-clear") exercise.sets = [];
       else {
         const index = exercise.sets.findIndex((item) => item.id === change.setId);
         if (index < 0) throw new Error("Set not found. Refresh fitness data.");

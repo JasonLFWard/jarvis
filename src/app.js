@@ -4,6 +4,7 @@ import { importRecipe } from "./recipe-import.js";
 import { resizeColumns } from "./layout.js";
 import { DriveFinancesRepository, emptyFinances, fiveYearPlanText, validateFinances } from "./finances.js";
 import { DriveFitnessRepository, applyFitnessChange, emptyFitness, validateFitness } from "./fitness.js";
+import { DEFAULT_REST_SECONDS, GuidedWorkout } from "./guided-workout.js";
 import { LocalSnapshotRepository, LocalTestClient } from "./testing.js";
 import { previewRevision } from "./version.js";
 import { DrivePlannerRepository, emptyPlanner, routineEvent, validatePlanner } from "./planner.js";
@@ -22,10 +23,30 @@ const displayDate = (date) => date.toLocaleDateString(undefined, { weekday: "sho
 const displayToday = (date) => date.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 const importedAttribution = new WeakMap();
 const THEME_KEY = "jarvis-theme";
+const EVENT_COLORS = [
+  ["", "Calendar default"],
+  ["1", "Lavender"],
+  ["2", "Sage"],
+  ["3", "Grape"],
+  ["4", "Flamingo"],
+  ["5", "Banana"],
+  ["6", "Tangerine"],
+  ["7", "Peacock"],
+  ["8", "Graphite"],
+  ["9", "Blueberry"],
+  ["10", "Basil"],
+  ["11", "Tomato"],
+];
+const EVENT_COLOR_HEX = {
+  "1": "#a4bdfc", "2": "#7ae7bf", "3": "#dbadff", "4": "#ff887c",
+  "5": "#fbd75b", "6": "#ffb878", "7": "#46d6db", "8": "#e1e1e1",
+  "9": "#5484ed", "10": "#51b749", "11": "#dc2127",
+};
 const state = {
   google: null, testing: false, foodRepo: null, food: null, sha: null, foodBusy: false, foodDirty: false, expiryTimer: null,
   financeRepo: null, financeSha: null, financeBusy: false, pendingFinances: null, financeBase: null, financeTab: null, financeDirty: new Set(),
   fitnessRepo: null, fitness: null, fitnessSha: null, fitnessBusy: false, fitnessDirty: false, fitnessKey: null, pendingFitness: null,
+  guidedWorkout: null, guidedTimer: null,
   plannerRepo: null, planner: null, plannerSha: null, plannerBase: null, plannerBusy: false, plannerKey: null, pendingPlanner: null, routineDirty: false, plannerDay: null,
   lists: [], events: [], todayEvents: [], view: "week", selected: today(), week: monday(today()), choice: null, foodFeedback: null,
   calendarSelection: new Map(), calendarDeleting: false, calendarLoadId: 0,
@@ -97,6 +118,8 @@ function fail(error, target = null) {
 function disconnectGoogle(clearSession = true) {
   if ($("#event-dialog").open) $("#event-dialog").close();
   if ($("#fitness-dialog").open) $("#fitness-dialog").close();
+  if ($("#fitness-session-dialog").open) $("#fitness-session-dialog").close();
+  clearGuidedWorkout();
   if ($("#routine-dialog").open) $("#routine-dialog").close();
   clearTimeout(state.expiryTimer);
   if (clearSession && !state.testing) localStorage.removeItem(SESSION_KEY);
@@ -208,7 +231,7 @@ async function initializeFood(client) {
     state.pendingFood = pending;
     state.food = pending.data;
     renderFood();
-    $("#food-status").textContent = syncText("Local changes await Google Drive sync.", "Test changes saved in this browser; sync pending.");
+    $("#food-status").textContent = syncText("Saved locally · Sync pending.", "Test data saved · Sync pending.");
   }
   if (!state.pendingFood) await loadFood();
 }
@@ -268,7 +291,7 @@ function saveFinances() {
 async function loadFinances({ force = false, quiet = false } = {}) {
   if (!state.financeRepo || state.financeBusy) return;
   if (state.pendingFinances) {
-    $("#finance-status").textContent = syncText("Local changes await Google Drive sync.", "Test changes saved in this browser; sync pending.");
+    $("#finance-status").textContent = syncText("Saved locally · Sync pending.", "Test data saved · Sync pending.");
     return;
   }
   const repo = state.financeRepo;
@@ -277,7 +300,7 @@ async function loadFinances({ force = false, quiet = false } = {}) {
     const result = await repo.read();
     if (state.financeRepo !== repo) return;
     if (state.pendingFinances) {
-      $("#finance-status").textContent = syncText("Local changes await Google Drive sync.", "Test changes saved in this browser; sync pending.");
+      $("#finance-status").textContent = syncText("Saved locally · Sync pending.", "Test data saved · Sync pending.");
       return;
     }
     if (state.financeDirty.size) {
@@ -318,7 +341,7 @@ async function loadFinances({ force = false, quiet = false } = {}) {
       state.financeSha = result.sha;
       renderFinances();
     }
-    $("#finance-status").textContent = syncText("Private Google Drive sync is current.", "Test data is current in this browser.");
+    $("#finance-status").textContent = syncText("Synced to Google Drive.", "Test data up to date.");
   } catch (error) {
     if (state.financeRepo === repo) $("#finance-status").textContent = "Finances sync failed. Refresh to retry.";
     throw error;
@@ -345,7 +368,7 @@ async function syncFinances() {
       state.pendingFinances = null;
       state.financeBase = structuredClone(pending.data);
       state.financeSha = result.sha;
-      $("#finance-status").textContent = syncText("Private Google Drive sync is current.", "Test data is current in this browser.");
+      $("#finance-status").textContent = syncText("Synced to Google Drive.", "Test data up to date.");
     }
   } catch (error) {
     if (state.financeRepo === repo) $("#finance-status").textContent = "Finance sync failed; local changes are retained.";
@@ -384,8 +407,7 @@ function renderFinances() {
         <label>Interest rate (%) <input name="rate" type="number" min="0" step="0.01" value="${attr(item.rate)}" required></label>
         ${saveButton("Save debt")}</form></details>
         <button class="danger" data-action="finance-debt-delete" data-id="${attr(item.id)}" aria-label="Delete ${attr(item.name)}">Delete</button></div></div>`).join("");
-  $("#finances-content").innerHTML = `<p class="section-intro">Keep monthly budgets, debt payoff targets and long-range goals in one place.</p>
-    <div class="finance-summary">
+  $("#finances-content").innerHTML = `<div class="finance-summary">
       <button type="button" class="finance-stat finance-stat-toggle" data-action="finance-tab" data-tab="income" aria-expanded="${state.financeTab === "income"}" aria-controls="finance-income" aria-label="Edit monthly income: ${attr(money(budget.income))}">Monthly income ${editIcon}<strong>${esc(money(budget.income))}</strong></button>
       <div class="finance-stat">Monthly remaining<strong>${esc(money(remaining))}</strong></div>
       <button type="button" class="finance-stat finance-stat-toggle" data-action="finance-tab" data-tab="expenses" aria-expanded="${state.financeTab === "expenses"}" aria-controls="finance-expenses" aria-label="Edit budget vs actual: ${attr(money(planned))} / ${attr(money(actual))}">Budget vs actual ${editIcon}<strong>${esc(money(planned))} / ${esc(money(actual))}</strong></button>
@@ -433,7 +455,7 @@ async function initializeFitness(permissionId) {
     state.pendingFitness = pending;
     state.fitness = pending.data;
     renderFitness();
-    $("#fitness-status").textContent = syncText("Local changes await Google Drive sync.", "Test changes saved in this browser; sync pending.");
+    $("#fitness-status").textContent = syncText("Saved locally · Sync pending.", "Test data saved · Sync pending.");
   } else {
     await loadFitness();
   }
@@ -454,7 +476,7 @@ async function loadFitness({ force = false } = {}) {
       state.fitnessSha = result.sha;
       renderFitness();
     }
-    $("#fitness-status").textContent = syncText("Private Google Drive sync is current.", "Test data is current in this browser.");
+    $("#fitness-status").textContent = syncText("Synced to Google Drive.", "Test data up to date.");
   } catch (error) {
     if (state.fitnessRepo === repo) $("#fitness-status").textContent = "Fitness sync failed. Refresh to retry.";
     throw error;
@@ -480,7 +502,7 @@ function saveFitness(change) {
   state.fitness = data;
   state.fitnessDirty = false;
   renderFitness();
-  $("#fitness-status").textContent = syncText("Saved locally; waiting to sync to Google Drive.", "Test changes saved in this browser; sync pending.");
+  $("#fitness-status").textContent = syncText("Saved locally · Sync pending.", "Test data saved · Sync pending.");
 }
 
 async function syncFitness() {
@@ -497,7 +519,7 @@ async function syncFitness() {
     if (state.fitnessRepo === repo) {
       state.pendingFitness = null;
       state.fitnessSha = result.sha;
-      $("#fitness-status").textContent = syncText("Private Google Drive sync is current.", "Test data is current in this browser.");
+      $("#fitness-status").textContent = syncText("Synced to Google Drive.", "Test data up to date.");
       $("#fitness .food-status > .local-notice")?.remove();
     }
   } catch (error) {
@@ -514,32 +536,43 @@ function renderFitness() {
     const exercises = workout.exercises.map((exercise) => {
       const exerciseId = attr(exercise.id);
       const ids = `data-workout="${workoutId}" data-exercise="${exerciseId}"`;
-      const sets = exercise.sets.map((set, index) => {
-        const parts = [
-          set.reps !== null ? `${set.reps} reps` : "",
-          set.weight !== null ? `${set.weight} ${set.unit}` : "",
-          set.duration !== null ? `${set.duration} sec` : "",
-        ].filter(Boolean);
-        return `<li><strong>Set ${index + 1}</strong>${parts.length ? ` · ${esc(parts.join(" · "))}` : ""}
-          ${set.notes ? `<div class="small fitness-notes">${esc(set.notes)}</div>` : ""}
-          <div class="task-actions"><button class="icon-action" data-action="fitness-set-edit" ${ids} data-id="${attr(set.id)}" aria-label="Edit set ${index + 1} of ${attr(exercise.name)}" title="Edit set ${index + 1} of ${attr(exercise.name)}">${editIcon}</button>
-          <button class="danger" data-action="fitness-set-delete" ${ids} data-id="${attr(set.id)}" aria-label="Delete set ${index + 1} of ${attr(exercise.name)}">Delete set</button></div></li>`;
-      }).join("");
-      return `<div class="fitness-exercise"><h3>${esc(exercise.name)}</h3><div class="toolbar">
-        <button class="icon-action" data-action="fitness-set-add" ${ids} aria-label="Add set to ${attr(exercise.name)}" title="Add set to ${attr(exercise.name)}">${addIcon}</button>
+      const repValues = [...new Set(exercise.sets.map((set) => set.reps).filter((value) => value !== null))];
+      const weightValues = [...new Set(exercise.sets.map((set) => set.weight).filter((value) => value !== null))];
+      const durationValues = [...new Set(exercise.sets.map((set) => set.duration).filter((value) => value !== null))];
+      const units = [...new Set(exercise.sets.map((set) => set.unit).filter((_, index) => exercise.sets[index]?.weight !== null))];
+      const setSummary = exercise.sets.length
+        ? `<div class="fitness-set-summary"><strong>${exercise.sets.length} set${exercise.sets.length === 1 ? "" : "s"}</strong>${repValues.length ? ` · ${esc(repValues.join(" / "))} reps` : ""}${weightValues.length ? ` · ${esc(weightValues.join(" / "))} ${esc(units.join(" / "))}` : ""}${durationValues.length ? ` · ${esc(durationValues.join(" / "))} sec` : ""}</div>
+          <details class="fitness-set-controls"><summary>Edit set details</summary><div class="toolbar">
+            <label>Set <select aria-label="Select set for ${attr(exercise.name)}">${exercise.sets.map((set, index) => `<option value="${attr(set.id)}">Set ${index + 1}${set.duration !== null ? ` · ${set.duration} sec` : ""}</option>`).join("")}</select></label>
+            <button type="button" data-action="fitness-set-edit" ${ids}>Edit set</button>
+            <button type="button" class="danger" data-action="fitness-set-delete" ${ids}>Delete set</button>
+          </div></details>`
+        : '<p class="muted small">No sets yet.</p>';
+      return `<div class="fitness-exercise"><h3>${esc(exercise.name)}</h3><p class="small muted">Rest: ${exercise.restSeconds ?? DEFAULT_REST_SECONDS} sec</p><div class="toolbar">
         <button class="icon-action" data-action="fitness-exercise-edit" ${ids} aria-label="Edit ${attr(exercise.name)} exercise" title="Edit ${attr(exercise.name)} exercise">${editIcon}</button>
-        <button class="danger" data-action="fitness-exercise-delete" ${ids}>Delete exercise</button></div>
-        <ul class="fitness-sets">${sets || '<li class="muted small">No sets yet.</li>'}</ul></div>`;
+        <button class="danger" data-action="fitness-exercise-delete" ${ids}>Delete exercise</button>
+        ${exercise.sets.length ? `<button class="danger" data-action="fitness-sets-clear" ${ids}>Clear sets</button>` : ""}</div>
+        <form class="fitness-set-builder" data-form="fitness-set-add-many" ${ids}>
+          <div class="fitness-set-fields">
+            <label>Reps <input name="reps" type="number" min="0" max="1000000" step="1" inputmode="numeric" placeholder="e.g. 10"></label>
+            <label>Sets <input name="sets" type="number" min="1" max="100" step="1" inputmode="numeric" value="1" required></label>
+            <label>Weight <input name="weight" type="number" min="0" max="1000000" step="any" inputmode="decimal" placeholder="e.g. 40"></label>
+            <label>Unit <select name="unit"><option value="lb">lb</option><option value="kg">kg</option></select></label>
+            <label>Seconds <input name="duration" type="number" min="1" max="1000000" step="1" inputmode="numeric" placeholder="Optional"></label>
+          </div>
+          ${saveButton("Add sets")}
+        </form>
+        ${setSummary}</div>`;
     }).join("");
     return `<div class="food-panel"><h3>${esc(workout.name)}</h3><div class="toolbar">
+      <button class="primary" data-action="fitness-session-open" data-workout="${workoutId}">Start session</button>
       <button data-action="fitness-workout-schedule" data-workout="${workoutId}">Schedule</button>
       <button class="icon-action" data-action="fitness-exercise-add" data-workout="${workoutId}" aria-label="Add exercise to ${attr(workout.name)}" title="Add exercise to ${attr(workout.name)}">${addIcon}</button>
       <button class="icon-action" data-action="fitness-workout-edit" data-workout="${workoutId}" aria-label="Edit ${attr(workout.name)} workout" title="Edit ${attr(workout.name)} workout">${editIcon}</button>
       <button class="danger" data-action="fitness-workout-delete" data-workout="${workoutId}">Delete workout</button></div>
       ${exercises || '<p class="muted small">No exercises yet.</p>'}</div>`;
   }).join("");
-  $("#fitness-content").innerHTML = `<p class="section-intro">Create workouts, add exercises and track individual sets.</p>
-    <p class="small muted">${state.testing ? "Scheduling creates a local test calendar event." : "Scheduling creates a separate Google Calendar event. Edit or delete that event in Calendar; later workout changes do not update it."}</p>
+  $("#fitness-content").innerHTML = `<details class="section-help"><summary>About scheduling</summary><p class="small muted">${state.testing ? "Scheduling creates a local test calendar event." : "Scheduling creates a separate Google Calendar event. Edit or delete that event in Calendar; later workout changes do not update it."}</p></details>
     <button class="icon-action" data-action="fitness-workout-add" aria-label="Add workout" title="Add workout">${addIcon}</button>
     <div class="fitness-workouts">${workouts || '<p class="muted">No workouts yet.</p>'}</div>`;
 }
@@ -566,7 +599,8 @@ function openFitnessDialog(action, button) {
     fields = `<label>Workout name <input name="name" maxlength="200" value="${attr(workout?.name || "")}" required></label>`;
   } else if (action === "exercise-add" || action === "exercise-edit") {
     title = action === "exercise-add" ? "Add exercise" : "Edit exercise";
-    fields = `<label>Exercise name <input name="name" maxlength="200" value="${attr(exercise?.name || "")}" required></label>`;
+    fields = `<label>Exercise name <input name="name" maxlength="200" value="${attr(exercise?.name || "")}" required></label>
+      <label>Rest after each set (seconds) <input name="restSeconds" type="number" min="0" max="3600" step="1" value="${exercise?.restSeconds ?? DEFAULT_REST_SECONDS}" required></label>`;
   } else if (action === "set-add" || action === "set-edit") {
     title = action === "set-add" ? "Add set" : "Edit set";
     fields = `<p class="small muted">Enter at least one measurement or note.</p>
@@ -590,6 +624,89 @@ function openFitnessDialog(action, button) {
   $("#fitness-dialog-body input, #fitness-dialog-body textarea").focus();
 }
 
+function clearGuidedWorkout() {
+  clearInterval(state.guidedTimer);
+  state.guidedTimer = null;
+  state.guidedWorkout = null;
+}
+
+function openGuidedWorkout(workoutId) {
+  const { workout } = fitnessItems(workoutId);
+  if (!workout.exercises.some((exercise) => exercise.sets.length)) throw new Error("Add at least one set before starting a session.");
+  $("#fitness-session-title").textContent = workout.name;
+  $("#fitness-session-announcement").textContent = "";
+  $("#fitness-session-body").innerHTML = `<form data-form="fitness-session-start" data-workout="${attr(workout.id)}">
+    <label>Session mode <select name="mode">
+      <option value="manual">Manual — complete each set yourself</option>
+      <option value="timed">Timed intervals — every set needs a duration</option>
+      <option value="mixed">Mixed — timed sets count down, others are manual</option>
+    </select></label>
+    <p class="small muted">Rest follows each set except the last. Start the next set when ready. Closing or reloading ends the session.</p>
+    <button class="primary" type="submit">Begin workout</button>
+  </form>`;
+  $("#fitness-session-dialog").showModal();
+  $("#fitness-session-body select").focus();
+}
+
+function workoutTime(milliseconds, countdown = false) {
+  const seconds = Math.max(0, (countdown ? Math.ceil : Math.floor)(milliseconds / 1000));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds % 3600 / 60);
+  const remainder = String(seconds % 60).padStart(2, "0");
+  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${remainder}` : `${minutes}:${remainder}`;
+}
+
+function renderGuidedWorkout(now = Date.now()) {
+  const session = state.guidedWorkout;
+  if (!session) return;
+  const next = session.phase === "rest" || session.phase === "ready";
+  const set = session.sets[session.index + (next ? 1 : 0)];
+  const heading = session.phase === "complete" ? "Workout complete" :
+    session.phase === "rest" ? "Rest" : session.phase === "ready" ? "Ready for the next set" : "Current set";
+  const detail = session.phase === "complete" ? "" : [
+    set.reps !== null ? `${set.reps} reps` : "",
+    set.weight !== null ? `${set.weight} ${set.unit}` : "",
+    set.duration !== null ? `${set.duration} sec` : "",
+  ].filter(Boolean).join(" · ");
+  const action = session.phase === "set" ? ["fitness-session-finish-set", "Complete set"] :
+    session.phase === "rest" ? ["fitness-session-skip-rest", "Skip rest"] :
+      session.phase === "ready" ? ["fitness-session-next", "Start next set"] : null;
+  $("#fitness-session-announcement").textContent = `${heading}${session.phase !== "complete" ? `: ${set.exercise}, set ${set.setNumber} of ${set.setCount}` : ""}${session.paused ? ", paused" : ""}.`;
+  $("#fitness-session-body").innerHTML = `
+    <p class="fitness-session-progress small muted">${session.phase === "complete" ? `${session.sets.length} sets completed` : `Set ${session.index + (next ? 2 : 1)} of ${session.sets.length}`}</p>
+    <h3>${heading}</h3>
+    ${session.phase === "complete" ? "" : `<p class="fitness-session-detail"><strong>${esc(set.exercise)}</strong> · set ${set.setNumber} of ${set.setCount}${detail ? `<br>${esc(detail)}` : ""}${set.notes ? `<br>${esc(set.notes)}` : ""}</p>`}
+    <p class="small muted">${session.deadline !== null ? "Time remaining" : "Session time"}</p>
+    <p class="fitness-session-timer" role="timer" aria-label="${session.deadline !== null ? "Time remaining" : "Session time"}"></p>
+    <p class="small muted" data-session-elapsed></p>
+    <div class="toolbar">
+      ${action ? `<button class="primary" type="button" data-action="${action[0]}"${session.paused ? " disabled" : ""}>${action[1]}</button>
+      <button type="button" data-action="fitness-session-pause">${session.paused ? "Resume" : "Pause"}</button>` : '<button type="button" class="primary" data-action="fitness-session-close">Done</button>'}
+    </div>`;
+  updateGuidedClock(now);
+}
+
+function updateGuidedClock(now = Date.now()) {
+  const session = state.guidedWorkout;
+  if (!session) return;
+  const before = session.phase;
+  session.sync(now);
+  if (before !== session.phase) {
+    const restoreFocus = $("#fitness-session-body").contains(document.activeElement);
+    renderGuidedWorkout(now);
+    if (restoreFocus) $("#fitness-session-body button")?.focus();
+    if (session.phase === "complete") {
+      clearInterval(state.guidedTimer);
+      state.guidedTimer = null;
+    }
+    return;
+  }
+  const remaining = session.remaining(now);
+  $("#fitness-session-body [role='timer']").textContent = workoutTime(remaining ?? session.elapsed(now), remaining !== null);
+  $("#fitness-session-body [data-session-elapsed]").textContent =
+    `${session.paused ? "Paused · " : ""}${remaining !== null ? `Elapsed ${workoutTime(session.elapsed(now))}` : ""}`;
+}
+
 function eventDisplay(event) {
   return event.start.date ? `${event.start.date} (all day)` : new Date(event.start.dateTime).toLocaleString(undefined, {
     year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit",
@@ -607,7 +724,7 @@ async function initializePlanner(permissionId) {
     state.plannerBase = pending.base;
     state.planner = pending.data;
     renderPlanner();
-    $("#planner-status").textContent = syncText("Local planner changes await Google Drive sync.", "Test planner changes are saved in this browser; sync pending.");
+    $("#planner-status").textContent = syncText("Saved locally · Sync pending.", "Test data saved · Sync pending.");
   } else {
     await loadPlanner();
   }
@@ -627,7 +744,7 @@ async function loadPlanner({ force = false } = {}) {
       state.plannerSha = result.sha;
       renderPlanner();
     }
-    $("#planner-status").textContent = syncText("Private Google Drive sync is current.", "Test planner data is current in this browser.");
+    $("#planner-status").textContent = syncText("Synced to Google Drive.", "Test data up to date.");
   } catch (error) {
     if (state.plannerRepo === repo) $("#planner-status").textContent = "Planner sync failed. Refresh to retry.";
     throw error;
@@ -649,7 +766,7 @@ function savePlanner(data) {
   state.pendingPlanner = pending;
   state.planner = pending.data;
   renderPlanner();
-  $("#planner-status").textContent = syncText("Saved locally; waiting to sync to Google Drive.", "Test planner changes are saved in this browser; sync pending.");
+  $("#planner-status").textContent = syncText("Saved locally · Sync pending.", "Test data saved · Sync pending.");
 }
 
 async function syncPlanner() {
@@ -667,7 +784,7 @@ async function syncPlanner() {
       state.pendingPlanner = null;
       state.plannerBase = structuredClone(pending.data);
       state.plannerSha = result.sha;
-      $("#planner-status").textContent = syncText("Private Google Drive sync is current.", "Test planner data is current in this browser.");
+      $("#planner-status").textContent = syncText("Synced to Google Drive.", "Test data up to date.");
     }
   } catch (error) {
     if (state.plannerRepo === repo) $("#planner-status").textContent = "Planner sync failed; local changes are retained.";
@@ -706,15 +823,13 @@ function renderPriorities() {
   const options = state.lists.flatMap((list) => list.tasks
     .filter((task) => task.status !== "completed" && !selected.some((ref) => ref.listId === list.id && ref.taskId === task.id))
     .map((task) => `<option value="${attr(JSON.stringify([list.id, task.id]))}">${esc(task.title || "Untitled task")} · ${esc(list.title)}</option>`)).join("");
-  $("#priorities").innerHTML = `<h3>Today's top three</h3>
-    <p class="small muted">Choose up to three tasks for today. Completed choices stay visible until tomorrow.</p>
-    ${entries ? `<ol class="priority-list">${entries}</ol>` : '<p class="small muted">No priorities chosen today.</p>'}
-    <form data-form="priority-add"><label>Choose an open task <select name="task" ${selected.length >= 3 || !options ? "disabled" : ""}>
+  $("#priorities").innerHTML = `<h3>Today's top three <span class="priority-count">${selected.length}/3</span></h3>
+    ${entries ? `<ol class="priority-list">${entries}</ol>` : ""}
+    ${options && selected.length < 3 ? `<form data-form="priority-add" class="priority-add"><label>Choose an open task <select name="task">
       <option value="">Select a task</option>${options}</select></label>
-      <button class="icon-action" aria-label="Add priority" title="Add priority" hidden ${selected.length >= 3 || !options ? "disabled" : ""}>${addIcon}</button></form>
-    ${!options && selected.length < 3 ? '<p class="small muted">Add an open task in Tasks first.</p>' : ""}`;
+      <button class="icon-action" aria-label="Add priority" title="Add priority" hidden>${addIcon}</button></form>` : !selected.length ? '<p class="small muted"><a href="#tasks">Add a task</a> to choose a priority.</p>' : ""}`;
   const select = $("#priorities select[name='task']");
-  if (previous && [...select.options].some((option) => option.value === previous)) select.value = previous;
+  if (select && previous && [...select.options].some((option) => option.value === previous)) select.value = previous;
   updatePrioritySelection();
 }
 
@@ -731,15 +846,17 @@ function renderRoutines() {
   const day = localDate(today());
   const cards = state.planner.routines.map((routine) => {
     const checked = routine.progress?.date === day ? routine.progress.checked : [];
-    return `<div class="food-panel"><h3>${esc(routine.name)}</h3>
+    const colorStyle = routine.colorId && EVENT_COLOR_HEX[routine.colorId]
+      ? ` style="border-left:4px solid ${EVENT_COLOR_HEX[routine.colorId]};background:${EVENT_COLOR_HEX[routine.colorId]}26"`
+      : "";
+    return `<div class="food-panel"${colorStyle}><h3>${esc(routine.name)}</h3>
       <p class="small">${esc(routine.days.map((index) => dayLabels[index]).join(", "))} · ${esc(routine.start)}–${esc(routine.end)}${routine.end < routine.start ? " (next day)" : ""}</p>
       ${routine.steps.length ? `<strong class="small">Today's checklist</strong>${routine.steps.map((step, index) => `<label class="routine-step"><input type="checkbox" data-routine-step="${index}" data-id="${attr(routine.id)}" ${checked.includes(index) ? "checked" : ""}> ${esc(step)}</label>`).join("")}` : ""}
       <div class="task-actions"><button data-action="routine-export" data-id="${attr(routine.id)}">Export to calendar</button>
       <button class="icon-action" data-action="routine-edit" data-id="${attr(routine.id)}" aria-label="Edit ${attr(routine.name)} routine" title="Edit ${attr(routine.name)} routine">${editIcon}</button>
       <button class="danger" data-action="routine-delete" data-id="${attr(routine.id)}">Delete</button></div></div>`;
   }).join("");
-  $("#routines-content").innerHTML = `<p class="section-intro">Build routines with times, days and optional daily checklists.</p>
-    <button type="button" class="icon-action" data-action="routine-add" aria-label="Add routine" title="Add routine">${addIcon}</button>
+  $("#routines-content").innerHTML = `<button type="button" class="icon-action" data-action="routine-add" aria-label="Add routine" title="Add routine">${addIcon}</button>
     ${cards ? `<div class="routine-list">${cards}</div>` : '<p class="muted small">No routines yet.</p>'}`;
 }
 
@@ -752,6 +869,8 @@ function renderPlanner() {
 function openRoutineDialog(action, id = "") {
   const routine = action === "add" ? null : state.planner?.routines.find((item) => item.id === id);
   if (action !== "add" && !routine) throw new Error("Routine not found. Refresh and try again.");
+  const routineColorOptions = EVENT_COLORS.map(([colorId, label]) =>
+    `<option value="${colorId}"${routine?.colorId === colorId || (!routine?.colorId && colorId === "") ? " selected" : ""}>${esc(label)}</option>`).join("");
   const dialog = $("#routine-dialog");
   $("#routine-dialog-title").textContent = action === "add" ? "Add routine" : action === "edit" ? "Edit routine" : `Export ${routine.name}`;
   if (action === "export") {
@@ -763,6 +882,7 @@ function openRoutineDialog(action, id = "") {
       <label>Name <input name="name" maxlength="200" value="${attr(routine?.name || "")}" required></label>
       <div class="toolbar"><label>Start time <input name="start" type="time" value="${attr(routine?.start || "09:00")}" required></label>
       <label>End time <input name="end" type="time" value="${attr(routine?.end || "10:00")}" required></label></div>
+      <label>Routine color <select name="colorId">${routineColorOptions}</select></label>
       <p class="small muted">An end time earlier than the start means the next day.</p>
       <fieldset class="routine-days"><legend>Days</legend>${dayLabels.map((label, index) => `<label><input type="checkbox" name="day" value="${index}" ${routine?.days.includes(index) ? "checked" : ""}> ${label}</label>`).join("")}</fieldset>
       <label>Checklist steps, one per line <textarea name="steps" rows="5" maxlength="10050">${esc(routine?.steps.join("\n") || "")}</textarea></label>
@@ -778,11 +898,11 @@ function renderOverview() {
   const chosen = todaysPriorities().map(priorityTask).find(({ task }) => task && task.status !== "completed");
   const suggestion = chosen ? { title: chosen.task.title || "Untitled task", list: chosen.list.title, reason: "", date: "" } : suggestTask(state.lists);
   $("#suggestion").innerHTML = suggestion
-    ? `<strong>${esc(suggestion.title)}</strong><p>${esc(suggestion.list)} · ${chosen ? "First unfinished priority for today." : suggestion.reason ? `${esc(suggestion.reason)}: ${esc(suggestion.date)}` : "First open task; no dated tasks available."}</p><p class="small">${chosen ? "Chosen from your daily top three." : "Based on task dates and list order, not availability or priorities."}</p>`
-    : "No open tasks to suggest.";
+    ? `<strong>${esc(suggestion.title)}</strong><p class="small">${esc(suggestion.list)}${chosen ? " · Today's priority" : suggestion.reason ? ` · ${esc(suggestion.reason)}: ${esc(suggestion.date)}` : " · First open task"}</p>`
+    : "No open tasks yet.";
   renderPriorities();
   $("#agenda").innerHTML = state.todayEvents.length
-    ? `<ul class="agenda-list">${state.todayEvents.map((event) => `<li><strong>${esc(event.summary || "Untitled event")}</strong><small>${esc(eventDisplay(event))} · ${event.recurringEventId ? "Recurring" : "Not recurring"}</small></li>`).join("")}</ul>`
+    ? `<ul class="agenda-list">${state.todayEvents.map((event) => `<li${EVENT_COLOR_HEX[event.colorId] ? ` style="border-left-color:${EVENT_COLOR_HEX[event.colorId]};background:${EVENT_COLOR_HEX[event.colorId]}26"` : ""}><strong>${esc(event.summary || "Untitled event")}</strong><small>${esc(eventDisplay(event))} · ${event.recurringEventId ? "Recurring" : "Not recurring"}</small></li>`).join("")}</ul>`
     : "No events today.";
 }
 
@@ -830,10 +950,14 @@ function eventForm(action, event = null, allDay = false, day) {
   const start = event ? (isAllDay ? event.start.date : localDateTimeInput(event.start.dateTime)) : isAllDay ? day : `${day}T09:00`;
   const end = event ? (isAllDay ? event.end.date : localDateTimeInput(event.end.dateTime)) : isAllDay ? localDate(addDays(parseDate(day), 1)) : `${day}T10:00`;
   const timeType = isAllDay ? 'type="date"' : 'type="datetime-local" step="any"';
+  const colorOptions = EVENT_COLORS.map(([id, label]) =>
+    `<option value="${id}"${event?.colorId === id || (!event?.colorId && id === "") ? " selected" : ""}>${esc(label)}</option>`).join("");
   return `<form data-form="event-${action}" data-id="${attr(event?.id || "")}" data-all-day="${isAllDay}" data-start-original="${attr(event?.start.dateTime || "")}" data-end-original="${attr(event?.end.dateTime || "")}">
     <label>Title <input name="title" value="${attr(event?.summary || "")}" required></label>
     <label>${isAllDay ? "Start date" : "Start"} <input name="start" ${timeType} value="${attr(start)}" required></label>
     <label>${isAllDay ? "End date (exclusive)" : "End"} <input name="end" ${timeType} value="${attr(end)}" required></label>
+    <label>Event color <select name="colorId">${colorOptions}</select></label>
+    ${event?.recurringEventId ? '<label><input type="checkbox" name="syncRecurring"> Apply this color to all events in the recurring series</label>' : ""}
     <p class="muted small">${isAllDay ? "The end date is the day after the last day of the event." : "Times use your device's local time zone."}</p>
     <div class="toolbar">${action === "create" ? `<button class="icon-action" aria-label="Add event" title="Add event">${addIcon}</button>` : saveButton("Save event")}
     ${event ? `<button type="button" class="danger" data-action="event-delete" data-id="${attr(event.id)}">Delete event</button>` : ""}</div></form>`;
@@ -843,7 +967,7 @@ function openEventDialog(day, event = null) {
   const dialog = $("#event-dialog");
   $("#event-dialog-title").textContent = event ? "Edit event" : `Add event · ${displayDate(parseDate(day))}`;
   $("#event-dialog-body").innerHTML = event
-    ? `${event.recurringEventId ? '<p class="muted small">Changes apply only to this recurring occurrence.</p>' : ""}${eventForm("edit", event, false, day)}`
+    ? `${event.recurringEventId ? '<p class="muted small">Title and time changes apply only to this occurrence unless the recurring color option is selected.</p>' : ""}${eventForm("edit", event, false, day)}`
     : `<label>Event type <select data-event-kind><option value="timed">Timed</option><option value="all-day">All-day</option></select></label>
       ${eventForm("create", null, false, day)}${eventForm("create", null, true, day)}`;
   if (!event) $("#event-dialog-body form[data-all-day='true']").hidden = true;
@@ -860,13 +984,13 @@ function renderCalendar() {
     const date = parseDate(key);
     const isToday = key === localDate(today());
     return `<div data-calendar-day="${key}" class="calendar-day${isToday ? " today" : ""}${state.view === "month" && date.getMonth() !== state.selected.getMonth() ? " outside" : ""}">
-      <strong>${esc(displayDate(date))}${isToday ? '<span class="today-tag"> Today</span>' : ""}</strong><ul>${events.map((event) => `<li><label class="task-select"><input type="checkbox" data-calendar-select data-id="${attr(event.id)}" aria-label="Select ${attr(event.summary || "Untitled event")} on ${attr(eventDisplay(event))}" ${state.calendarSelection.has(event.id) ? "checked" : ""} ${state.calendarDeleting ? "disabled" : ""}>${esc(event.summary || "Untitled event")}</label>
-        <small>${esc(eventDisplay(event))}</small><small>${event.recurringEventId ? "Recurring" : "One-time"}</small>
+      <strong>${esc(displayDate(date))}${isToday ? '<span class="today-tag"> Today</span>' : ""}</strong><ul>${events.map((event) => `<li${EVENT_COLOR_HEX[event.colorId] ? ` style="border-left-color:${EVENT_COLOR_HEX[event.colorId]};background:${EVENT_COLOR_HEX[event.colorId]}26"` : ""}><label class="task-select"><input type="checkbox" data-calendar-select data-id="${attr(event.id)}" aria-label="Select ${attr(event.summary || "Untitled event")} on ${attr(eventDisplay(event))}" ${state.calendarSelection.has(event.id) ? "checked" : ""} ${state.calendarDeleting ? "disabled" : ""}>${esc(event.summary || "Untitled event")}</label>
+        <small>${esc(eventDisplay(event))}${event.recurringEventId ? " · Recurring" : ""}</small>
         <button class="icon-action" data-action="event-edit" data-id="${attr(event.id)}" aria-label="Edit or delete ${attr(event.summary || "event")}" title="Edit or delete ${attr(event.summary || "event")}" hidden>${editIcon}</button></li>`).join("")}</ul>
       <button class="icon-action day-add" data-action="event-add" data-day="${key}" aria-label="Add event on ${attr(displayDate(date))}" title="Add event on ${attr(displayDate(date))}">${addIcon}</button></div>`;
   }).join("");
   $("#calendar-content").innerHTML = `<div class="calendar-tools"><button data-action="calendar-today">Today</button>
-    <form class="calendar-date" data-form="calendar-date"><label>Go to date <input name="date" type="date" value="${localDate(state.selected)}" required></label><button>Go</button></form>
+    <details class="calendar-jump"><summary>Go to date</summary><form class="calendar-date" data-form="calendar-date"><label>Date <input name="date" type="date" value="${localDate(state.selected)}" required></label><button>Go</button></form></details>
     <button class="icon-action" data-action="event-add" data-day="${localDate(state.selected)}" aria-label="Add an event" title="Add an event">${addIcon}</button></div>
     <div class="toolbar bulk-actions" id="calendar-selection" hidden>
       <span class="selection-count small" aria-live="polite"></span>
@@ -988,8 +1112,7 @@ function renderFood() {
         `;
     }).join("")}${locked ? `<button type="button" class="icon-action" data-action="meal-reset" aria-label="Edit meals for ${attr(displayDate(day))}" title="Edit meals for ${attr(displayDate(day))}">${editIcon}</button>` : saveButton("Save day")}</form>`;
   }).join("");
-  $("#food-content").innerHTML = `<p class="section-intro">Plan meals, keep favorite recipes and make your shopping list.</p>
-    <details class="food-help"><summary>How food planning and sync work</summary><p class="muted small">${state.testing ? "Test food data stays in this browser." : "Food data syncs privately to your Google Drive. Avoid saving on two devices at the same time."} Ingredients remain on the shopping list until removed; duplicates are not combined.</p></details>
+  $("#food-content").innerHTML = `<details class="food-help"><summary>Food planning help</summary><p class="muted small">${state.testing ? "Test food data stays in this browser." : "Food data syncs privately to your Google Drive. Avoid saving on two devices at the same time."} Ingredients remain on the shopping list until removed; duplicates are not combined.</p></details>
     <div class="food-columns"><div class="food-panel"><h3>Recipes</h3>
     <details><summary class="icon-action" aria-label="Add recipe" title="Add recipe">${addIcon}</summary><form data-form="recipe-add">${recipeFields({}, true)}${saveButton("Save recipe")}</form></details>
     <p class="small" data-food-feedback="recipe-add" role="status">${state.foodFeedback?.type === "recipe-add" ? esc(state.foodFeedback.message) : ""}</p>
@@ -1010,7 +1133,7 @@ function renderFood() {
     <div class="food-panel"><h3>Weekly meal plan</h3><div class="toolbar">
     <button data-action="week-previous">Previous week</button><strong>${esc(displayDate(state.week))} – ${esc(displayDate(addDays(state.week, 6)))}</strong>
     <button data-action="week-next">Next week</button><button data-action="week-today">Current week</button></div>
-    <p class="muted small">New or replaced meals add ingredients to your shopping list; unchanged meals do not. Use the pencil to change a saved day.</p>
+    <p class="muted small">New meals add ingredients to your shopping list.</p>
     <div class="meal-days">${mealDays}</div></div>`;
 }
 
@@ -1036,7 +1159,7 @@ async function loadFood({ quiet = false, force = false } = {}) {
       state.foodDirty = false;
       renderFood();
     }
-    $("#food-status").textContent = syncText("Private Google Drive sync is current.", "Test data is current in this browser.");
+    $("#food-status").textContent = syncText("Synced to Google Drive.", "Test data up to date.");
   } catch (error) {
     if (state.foodRepo === repo) $("#food-status").textContent = "Food sync failed. Refresh to retry.";
     throw error;
@@ -1065,7 +1188,7 @@ async function saveFood(change, success = "Saved locally; waiting to sync.") {
   if (change.type === "meal-day") state.editingDays.delete(change.day);
   state.foodFeedback = { type: change.type, message: success };
   renderFood();
-  $("#food-status").textContent = syncText("Saved locally; waiting to sync to Google Drive.", "Test changes saved in this browser; sync pending.");
+  $("#food-status").textContent = syncText("Saved locally · Sync pending.", "Test data saved · Sync pending.");
 }
 
 async function syncFood() {
@@ -1085,7 +1208,7 @@ async function syncFood() {
       if (state.foodRepo === repo) {
         state.pendingFood = null;
         state.sha = result.sha;
-        $("#food-status").textContent = syncText("Private Google Drive sync is current.", "Test data is current in this browser.");
+        $("#food-status").textContent = syncText("Synced to Google Drive.", "Test data up to date.");
         $(".food-status > .local-notice")?.remove();
       }
     } else {
@@ -1112,7 +1235,13 @@ function savedRecipe(values, id, attribution) {
 async function handleSubmit(form) {
   const values = formValues(form);
   const action = form.dataset.form;
-  if (action === "priority-add") {
+  if (action === "fitness-session-start") {
+    const { workout } = fitnessItems(form.dataset.workout);
+    state.guidedWorkout = new GuidedWorkout(workout, values.mode);
+    renderGuidedWorkout();
+    $("#fitness-session-body button")?.focus();
+    state.guidedTimer = setInterval(updateGuidedClock, 250);
+  } else if (action === "priority-add") {
     let ref;
     try { ref = JSON.parse(values.task); } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
@@ -1140,6 +1269,7 @@ async function handleSubmit(form) {
     const routine = {
       id: previous?.id || crypto.randomUUID(), name: requireText(values.name, "Routine name", 200),
       start: values.start, end: values.end, days, steps,
+      ...(values.colorId ? { colorId: values.colorId } : {}),
       progress: previous && JSON.stringify(previous.steps) === JSON.stringify(steps) ? previous.progress : null,
     };
     if (routine.start === routine.end) throw new Error("Start and end times must be different.");
@@ -1207,12 +1337,41 @@ async function handleSubmit(form) {
       }
       localStatus($("#fitness"), syncText("Workout added to Google Calendar.", "Workout added to the test calendar."));
     } finally { $("#fitness-dialog").inert = false; }
+  } else if (action === "fitness-set-add-many" && form.closest("#fitness-content")) {
+    const numeric = (value) => value === "" ? null : Number(value);
+    const reps = numeric(values.reps);
+    const weight = numeric(values.weight);
+    const duration = numeric(values.duration);
+    const count = numeric(values.sets);
+    if (reps === null && weight === null && duration === null) throw new Error("Enter reps, weight, or a duration for the sets.");
+    if (reps !== null && (!Number.isInteger(reps) || reps < 0 || reps > 1_000_000)) throw new Error("Reps must be a whole number from 0 to 1000000.");
+    if (weight !== null && (!Number.isFinite(weight) || weight < 0 || weight > 1_000_000)) throw new Error("Weight must be from 0 to 1000000.");
+    if (duration !== null && (!Number.isInteger(duration) || duration < 1 || duration > 1_000_000)) throw new Error("Duration must be a whole number from 1 to 1000000 seconds.");
+    if (!Number.isInteger(count) || count < 1 || count > 100) throw new Error("Sets must be a whole number from 1 to 100.");
+    if (!["lb", "kg"].includes(values.unit)) throw new Error("Choose a weight unit.");
+    const sets = Array.from({ length: count }, () => ({
+      id: crypto.randomUUID(), reps, weight, unit: values.unit, duration, notes: "",
+    }));
+    saveFitness({
+      type: "set-add-many",
+      workoutId: form.dataset.workout,
+      exerciseId: form.dataset.exercise,
+      count,
+      sets,
+    });
+    localStatus($("#fitness"), `${count} set${count === 1 ? "" : "s"} added.`);
   } else if (action.startsWith("fitness-") && form.closest("#fitness-dialog")) {
     const type = action.slice("fitness-".length);
     const change = { type, workoutId: form.dataset.workout, exerciseId: form.dataset.exercise, setId: form.dataset.id };
     if (type === "workout-add") change.workout = { id: crypto.randomUUID(), name: requireText(values.name, "Workout name", 200), exercises: [] };
-    else if (type === "workout-edit" || type === "exercise-edit") change.name = requireText(values.name, type === "workout-edit" ? "Workout name" : "Exercise name", 200);
-    else if (type === "exercise-add") change.exercise = { id: crypto.randomUUID(), name: requireText(values.name, "Exercise name", 200), sets: [] };
+    else if (type === "workout-edit") change.name = requireText(values.name, "Workout name", 200);
+    else if (type === "exercise-add" || type === "exercise-edit") {
+      const restSeconds = values.restSeconds === "" ? NaN : Number(values.restSeconds);
+      if (!Number.isInteger(restSeconds) || restSeconds < 0 || restSeconds > 3600) throw new Error("Rest must be a whole number from 0 to 3600 seconds.");
+      const name = requireText(values.name, "Exercise name", 200);
+      if (type === "exercise-add") change.exercise = { id: crypto.randomUUID(), name, restSeconds, sets: [] };
+      else { change.name = name; change.restSeconds = restSeconds; }
+    }
     else if (type === "set-add" || type === "set-edit") {
       const numeric = (value) => value === "" ? null : Number(value);
       change.set = {
@@ -1284,6 +1443,13 @@ async function handleSubmit(form) {
     const start = allDay ? values.start : localDateTimeOffset(values.start, form.dataset.startOriginal);
     const end = allDay ? values.end : localDateTimeOffset(values.end, form.dataset.endOriginal);
     const body = { summary: requireText(values.title, "Event title", 1024), ...eventTimes(start, end, allDay) };
+    if (values.colorId) body.colorId = values.colorId;
+    else if (action === "event-edit") body.colorId = null;
+    if (action === "event-edit" && values.syncRecurring === "on") {
+      const occurrence = state.events.find((event) => event.id === form.dataset.id);
+      if (!occurrence?.recurringEventId) throw new Error("The recurring event could not be found. Refresh the calendar and try again.");
+      await state.google.event("edit", occurrence.recurringEventId, { colorId: body.colorId });
+    }
     await state.google.event(action === "event-create" ? "create" : "edit", form.dataset.id, body);
     $("#event-dialog").close();
     await loadGoogle();
@@ -1342,15 +1508,52 @@ async function handleAction(button) {
     if (state.fitnessDirty && !confirm("Discard unsaved fitness form changes?")) return;
     state.fitnessDirty = false;
     $("#fitness-dialog").close();
+  } else if (action === "fitness-session-open") {
+    openGuidedWorkout(button.dataset.workout);
+  } else if (action === "fitness-session-close") {
+    if (state.guidedWorkout && state.guidedWorkout.phase !== "complete" && !confirm("End this workout session? Progress will not be saved.")) return;
+    $("#fitness-session-dialog").close();
+  } else if (["fitness-session-finish-set", "fitness-session-skip-rest", "fitness-session-next", "fitness-session-pause"].includes(action)) {
+    const session = state.guidedWorkout;
+    if (!session) throw new Error("The workout session is no longer active.");
+    const now = Date.now(), previous = session.phase;
+    session.sync(now);
+    if (session.phase === previous) {
+      if (action === "fitness-session-finish-set") session.finishSet(now);
+      else if (action === "fitness-session-skip-rest") session.skipRest();
+      else if (action === "fitness-session-next") session.startNext(now);
+      else if (session.paused) session.resume(now);
+      else session.pause(now);
+    }
+    renderGuidedWorkout(now);
+    $(`#fitness-session-body [data-action="${action === "fitness-session-pause" ? action : session.phase === "complete" ? "fitness-session-close" : session.phase === "set" ? "fitness-session-finish-set" : session.phase === "rest" ? "fitness-session-skip-rest" : "fitness-session-next"}"]`)?.focus();
+    if (session.phase === "complete") {
+      clearInterval(state.guidedTimer);
+      state.guidedTimer = null;
+    }
+  } else if (action === "fitness-set-edit" || action === "fitness-set-delete") {
+    const setId = button.closest(".fitness-set-controls").querySelector("select").value;
+    const { workout, exercise, set } = fitnessItems(button.dataset.workout, button.dataset.exercise, setId);
+    if (action === "fitness-set-edit") {
+      button.dataset.id = set.id;
+      openFitnessDialog("set-edit", button);
+    } else {
+      if (!confirm(`Delete the selected set from "${exercise.name}"?`)) return;
+      saveFitness({ type: "set-delete", workoutId: workout.id, exerciseId: exercise.id, setId: set.id });
+    }
   } else if (["fitness-workout-add", "fitness-workout-edit", "fitness-workout-schedule",
-    "fitness-exercise-add", "fitness-exercise-edit", "fitness-set-add", "fitness-set-edit"].includes(action)) {
+    "fitness-exercise-add", "fitness-exercise-edit"].includes(action)) {
     openFitnessDialog(action.slice("fitness-".length), button);
-  } else if (["fitness-workout-delete", "fitness-exercise-delete", "fitness-set-delete"].includes(action)) {
-    const { workout, exercise, set } = fitnessItems(button.dataset.workout, button.dataset.exercise, button.dataset.id);
+  } else if (action === "fitness-sets-clear") {
+    const { workout, exercise } = fitnessItems(button.dataset.workout, button.dataset.exercise);
+    if (!confirm(`Clear all sets for "${exercise.name}"?`)) return;
+    saveFitness({ type: "sets-clear", workoutId: workout.id, exerciseId: exercise.id });
+  } else if (["fitness-workout-delete", "fitness-exercise-delete"].includes(action)) {
+    const { workout, exercise } = fitnessItems(button.dataset.workout, button.dataset.exercise);
     const label = action === "fitness-workout-delete" ? `workout "${workout.name}" and all its exercises` :
-      action === "fitness-exercise-delete" ? `exercise "${exercise.name}" and all its sets` : "this set";
+      `exercise "${exercise.name}" and all its sets`;
     if (!confirm(`Delete ${label}? Calendar events will not be changed.`)) return;
-    saveFitness({ type: action.slice("fitness-".length), workoutId: workout.id, exerciseId: exercise?.id, setId: set?.id });
+    saveFitness({ type: action.slice("fitness-".length), workoutId: workout.id, exerciseId: exercise?.id });
   } else if (action === "test-mode") {
     await connectTesting();
   } else if (action === "priority-remove") {
@@ -2031,6 +2234,10 @@ $("#fitness-dialog").addEventListener("cancel", (event) => {
   if (event.currentTarget.inert || (state.fitnessDirty && !confirm("Discard unsaved fitness form changes?"))) event.preventDefault();
 });
 $("#fitness-dialog").addEventListener("close", () => { state.fitnessDirty = false; });
+$("#fitness-session-dialog").addEventListener("cancel", (event) => {
+  if (state.guidedWorkout && state.guidedWorkout.phase !== "complete" && !confirm("End this workout session? Progress will not be saved.")) event.preventDefault();
+});
+$("#fitness-session-dialog").addEventListener("close", clearGuidedWorkout);
 $("#routine-dialog").addEventListener("input", () => { state.routineDirty = true; });
 $("#routine-dialog").addEventListener("change", () => { state.routineDirty = true; });
 $("#routine-dialog").addEventListener("cancel", (event) => {

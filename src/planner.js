@@ -7,6 +7,7 @@ export const weekdayCodes = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 const text = (value, limit, required = false) =>
   typeof value === "string" && value.length <= limit && (!required || value.trim().length > 0);
 const time = (value) => typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+const eventColor = (value) => value === undefined || value === null || (typeof value === "string" && /^(?:[1-9]|10|11)$/.test(value));
 const date = (value) => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00Z`);
@@ -15,6 +16,7 @@ const date = (value) => {
 
 function validRoutine(routine) {
   return routine && text(routine.id, 100, true) && text(routine.name, 200, true) &&
+    eventColor(routine.colorId) &&
     time(routine.start) && time(routine.end) && routine.start !== routine.end &&
     Array.isArray(routine.days) && routine.days.length > 0 && routine.days.length <= 7 &&
     routine.days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6) &&
@@ -54,6 +56,7 @@ export function routineEvent(routine, startDate, timeZone) {
   const times = eventTimes(start, end, false);
   return {
     summary: routine.name,
+    ...(routine.colorId ? { colorId: routine.colorId } : {}),
     ...(routine.steps.length ? { description: routine.steps.map((step) => `- ${step}`).join("\n") } : {}),
     start: { ...times.start, timeZone },
     end: { ...times.end, timeZone },
