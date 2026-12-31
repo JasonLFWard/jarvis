@@ -2,95 +2,130 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://api.github.com https://tasks.googleapis.com https://www.googleapis.com https://accounts.google.com/gsi/ https://recipes.airon.app; frame-src https://accounts.google.com/gsi/; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'">
-  <title>Jarvis - Dashboard</title>
+  <title>Jarvis</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://accounts.google.com/gsi/client" async></script>
   <script type="module" src="src/app.js"></script>
 </head>
 <body>
-<svg aria-hidden="true" focusable="false" style="display:none" xmlns="http://www.w3.org/2000/svg"><symbol id="sync-cog-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.42 2.45-.08-.02a1.7 1.7 0 0 0-1.8.65l-.05.07h-2.84l-.02-.08a1.7 1.7 0 0 0-1.59-1.09 1.7 1.7 0 0 0-1.59 1.09l-.02.08H7.55l-.05-.07a1.7 1.7 0 0 0-1.8-.65l-.08.02-1.42-2.45.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.42-1.21l-.08-.01v-2.84l.08-.01A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.88l-.06-.06 1.42-2.45.08.02a1.7 1.7 0 0 0 1.8-.65l.05-.07h2.84l.02.08A1.7 1.7 0 0 0 12 5.08a1.7 1.7 0 0 0 1.59-1.09l.02-.08h2.84l.05.07a1.7 1.7 0 0 0 1.8.65l.08-.02 1.42 2.45-.06.06A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.42 1.21l.08.01v2.84l-.08.01A1.7 1.7 0 0 0 19.4 15Z"></path></symbol></svg>
-<main>
-  <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
-  <section id="login" class="login">
-    <div class="login-card">
-      <div class="login-mark" aria-hidden="true">J</div>
-      <span class="eyebrow">YOUR PERSONAL DASHBOARD</span>
-      <h1>Welcome to Jarvis.</h1>
-      <p>Access your tasks, calendar, meals, finances and workouts in one place.</p>
-      <form id="google-connect">
-        <button class="primary" type="submit">Continue with Google</button>
-      </form>
-      <button type="button" id="test-mode-button" data-action="test-mode" hidden>Try local testing mode</button>
-      <p class="muted small" id="test-mode-help" hidden>Test data stays in this browser.</p>
-      <p class="muted small" data-preview-version></p>
-      <button type="button" class="theme-toggle" data-action="theme-toggle">Light mode</button>
-    </div>
-  </section>
-  <div id="dashboard" hidden>
-  <a class="skip-link" href="#overview">Skip to dashboard</a>
-  <header class="topbar">
-    <a class="brand" href="#overview" aria-label="Jarvis dashboard"><span class="brand-mark" aria-hidden="true">J</span><strong>Jarvis<span class="brand-dot">.</span></strong></a>
-    <nav aria-label="Dashboard sections"><a href="#overview">Overview</a><a href="#tasks">Tasks</a><a href="#calendar">Calendar</a><a href="#routines">Routines</a><a href="#food">Food</a><a href="#finances">Finances</a><a href="#fitness">Fitness</a></nav>
-    <div class="topbar-actions"><details class="account-menu"><summary>Settings</summary><div class="account-menu-panel"><button type="button" class="theme-toggle" data-action="theme-toggle">Light mode</button><button type="button" data-action="google-disconnect">Sign out</button><span class="small muted" data-preview-version></span></div></details></div>
-  </header>
-  <div id="test-mode-notice" class="notice" role="status" hidden>Local testing mode · Data stays in this browser, separate from Google.</div>
-  <div class="hero" id="overview"><h1>Dashboard</h1><div class="hero-actions"><span id="today" class="date-badge"></span><button type="button" data-action="layout-toggle" aria-pressed="false">Customize homepage</button></div></div>
-  <p id="layout-help" class="small muted" hidden>Drag a title to move a section. Drag its edges or corners to resize it, or use the keyboard controls. Widths snap to the grid. Changes are saved in this browser.</p>
-  <div class="homepage-grid" id="homepage-grid">
-    <section id="focus"><div class="section-inner"><h2 class="section-title">Next task to focus on</h2><div id="suggestion" class="content muted">Connect Google to see tasks.</div><div id="priorities" class="content muted">Connect Google to choose priorities.</div></div></section>
-    <section id="schedule"><div class="section-inner"><h2 class="section-title">Today's schedule</h2><div id="agenda" class="content muted">Connect Google to see events.</div></div></section>
-    <section id="tasks"><div class="section-inner"><h2 class="section-title">Tasks</h2><div id="task-content" class="content muted">Connect Google to see tasks.</div></div></section>
-    <section id="calendar"><div class="section-inner"><h2 class="section-title">Calendar</h2><div id="calendar-content" class="content muted">Connect Google to see events.</div></div></section>
-    <section id="routines">
-    <div class="section-inner">
-    <div class="section-header"><h2 class="section-title">Routines</h2><span id="planner-status" class="sync-status muted" role="status" aria-live="polite">Connect Google to manage routines.</span>
-    <div class="food-status"><details class="sync-options"><summary aria-label="Routine sync options" title="Routine sync options"><svg class="sync-cog" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#sync-cog-icon"></use></svg><svg class="sync-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"></path></svg></summary><div class="sync-menu"><button type="button" data-action="planner-sync">Sync now</button><button type="button" data-action="planner-refresh">Refresh planner data</button><button type="button" data-action="planner-export">Export pending changes</button><button type="button" class="danger" data-action="planner-discard">Discard pending changes</button></div></details></div></div>
-    <div id="routines-content" class="content muted">Connect Google to manage routines.</div>
-    <dialog id="routine-dialog" aria-labelledby="routine-dialog-title">
-      <div class="dialog-heading"><h2 id="routine-dialog-title"></h2><button type="button" data-action="routine-dialog-close" aria-label="Close routine dialog">×</button></div>
-      <div id="routine-dialog-body"></div>
-    </dialog>
-    </div>
-    </section>
-    <section id="food">
-    <div class="section-inner">
-    <div class="section-header"><h2 class="section-title">Food</h2><span id="food-status" class="sync-status muted" role="status" aria-live="polite">Loading food data...</span>
-    <div class="food-status"><details class="sync-options"><summary aria-label="Food sync options" title="Food sync options"><svg class="sync-cog" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#sync-cog-icon"></use></svg><svg class="sync-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"></path></svg></summary><div class="sync-menu"><button type="button" data-action="food-sync">Sync now</button><button type="button" data-action="food-refresh">Refresh food data</button><button type="button" data-action="food-export">Export pending changes</button><button type="button" class="danger" data-action="food-discard">Discard pending changes</button></div></details></div></div>
-    <div id="food-content" class="content muted">Loading food data...</div>
-    </div>
-    </section>
-    <section id="finances">
-    <div class="section-inner">
-    <div class="section-header"><h2 class="section-title">Finances</h2><span id="finance-status" class="sync-status muted" role="status" aria-live="polite">Loading finances...</span>
-    <div class="food-status"><details class="sync-options"><summary aria-label="Finance sync options" title="Finance sync options"><svg class="sync-cog" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#sync-cog-icon"></use></svg><svg class="sync-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"></path></svg></summary><div class="sync-menu"><button type="button" data-action="finance-sync">Sync now</button><button type="button" data-action="finance-refresh">Refresh</button></div></details></div></div>
-    <div id="finances-content" class="content muted">Loading finances...</div>
-    </div>
-    </section>
-    <section id="fitness">
-    <div class="section-inner">
-    <div class="section-header"><h2 class="section-title">Fitness</h2><span id="fitness-status" class="sync-status muted" role="status" aria-live="polite">Loading fitness data...</span>
-    <div class="food-status"><details class="sync-options"><summary aria-label="Fitness sync options" title="Fitness sync options"><svg class="sync-cog" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#sync-cog-icon"></use></svg><svg class="sync-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"></path></svg></summary><div class="sync-menu"><button type="button" data-action="fitness-sync">Sync now</button><button type="button" data-action="fitness-refresh">Refresh fitness data</button><button type="button" data-action="fitness-export">Export pending changes</button><button type="button" class="danger" data-action="fitness-discard">Discard pending changes</button></div></details></div></div>
-    <div id="fitness-content" class="content muted">Loading fitness data...</div>
-    <dialog id="fitness-dialog" aria-labelledby="fitness-dialog-title">
-      <div class="dialog-heading"><h2 id="fitness-dialog-title"></h2><button type="button" data-action="fitness-dialog-close" aria-label="Close fitness dialog">×</button></div>
-      <div id="fitness-dialog-body"></div>
-    </dialog>
-    <dialog id="fitness-session-dialog" aria-labelledby="fitness-session-title">
-      <div class="dialog-heading"><h2 id="fitness-session-title"></h2><button type="button" data-action="fitness-session-close" aria-label="Close workout session">×</button></div>
-      <p id="fitness-session-announcement" class="sr-only" role="status" aria-live="polite"></p>
-      <div id="fitness-session-body"></div>
-    </dialog>
-    </div>
-    </section>
-  </div>
-  <dialog id="event-dialog" aria-labelledby="event-dialog-title">
-    <div class="dialog-heading"><h2 id="event-dialog-title"></h2><button type="button" data-action="event-dialog-close" aria-label="Close event dialog">×</button></div>
-    <div id="event-dialog-body"></div>
-  </dialog>
+<svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-today" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-tasks" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12.3 2.7 2.7L16 9.5"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 2.8V7M16 2.8V7"/></symbol>
+  <symbol id="i-routines" viewBox="0 0 24 24"><path d="M4 11V9.5A3.5 3.5 0 0 1 7.500 6H20M17 3l3 3-3 3M20 13v1.500A3.500 3.500 0 0 1 16.500 18H4M7 21l-3-3 3-3"/></symbol>
+  <symbol id="i-food" viewBox="0 0 24 24"><path d="M7 3v18M4 3v5a3 3 0 0 0 6 0V3M17 21v-7M17 14c-2 0-3-1.800-3-5s1.300-6 3-6z"/></symbol>
+  <symbol id="i-finances" viewBox="0 0 24 24"><path d="M4 7.500A2.500 2.500 0 0 1 6.500 5H18v3M4 7.500V17a2.500 2.500 0 0 0 2.500 2.500H20V8H4.500M16 13.800h.01"/></symbol>
+  <symbol id="i-fitness" viewBox="0 0 24 24"><path d="M8 12h8M5.500 7v10M8 5.500v13M16 5.500v13M18.500 7v10M3 10v4M21 10v4"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="m4 20 1-4L16 5l3 3L8 19l-4 1zM13.500 7.500l3 3"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l4 4v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7M10 20.500h4"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m14.500 6-6 6 6 6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9.500 6 6 6-6 6"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 14.500 6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9.500 6 6 6-6"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3 7h3.500c5 0 6 10 11 10H21M3 17h3.500c1.700 0 2.900-1.200 3.900-2.700M13.600 9.700C14.600 8.200 15.800 7 17.500 7H21M18.500 4.500 21 7l-2.500 2.500M18.500 14.500 21 17l-2.500 2.500"/></symbol>
+</svg>
+<div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+<main id="login" class="login">
+  <div class="login-card">
+    <div class="brand-mark" aria-hidden="true">J</div>
+    <h1>Jarvis</h1>
+    <p class="muted">Your day in one place.</p>
+    <form id="google-connect"><button class="primary" type="submit">Continue with Google</button></form>
+    <button type="button" id="test-mode-button" data-action="test-mode" hidden>Try local testing mode</button>
+    <div class="login-footer"><button type="button" class="link" data-action="theme-toggle"></button><span class="small muted" data-preview-version></span></div>
   </div>
 </main>
+<div id="dashboard" hidden>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="#today" aria-label="Jarvis, go to Today"><span class="brand-mark" aria-hidden="true">J</span><strong>Jarvis</strong></a>
+    <nav aria-label="Main">
+      <a href="#today" data-nav="today"><svg class="icon" aria-hidden="true"><use href="#i-today"></use></svg><span>Today</span></a>
+      <a href="#tasks" data-nav="tasks"><svg class="icon" aria-hidden="true"><use href="#i-tasks"></use></svg><span>Tasks</span></a>
+      <a href="#calendar" data-nav="calendar"><svg class="icon" aria-hidden="true"><use href="#i-calendar"></use></svg><span>Calendar</span></a>
+      <a href="#routines" data-nav="routines" class="nav-secondary"><svg class="icon" aria-hidden="true"><use href="#i-routines"></use></svg><span>Routines</span></a>
+      <a href="#food" data-nav="food"><svg class="icon" aria-hidden="true"><use href="#i-food"></use></svg><span>Food</span></a>
+      <a href="#finances" data-nav="finances" class="nav-secondary"><svg class="icon" aria-hidden="true"><use href="#i-finances"></use></svg><span>Finances</span></a>
+      <a href="#fitness" data-nav="fitness" class="nav-secondary"><svg class="icon" aria-hidden="true"><use href="#i-fitness"></use></svg><span>Fitness</span></a>
+      <button type="button" class="nav-more" data-action="more-open"><svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg><span>More</span></button>
+    </nav>
+    <span id="test-mode-notice" class="chip" title="Data stays in this browser, separate from Google." hidden>Test data</span>
+    <button type="button" class="icon-button" id="settings-button" data-action="settings-open" aria-label="Settings" title="Settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg></button>
+  </header>
+  <main id="main" tabindex="-1">
+    <section class="view" id="view-today" aria-labelledby="title-today" hidden>
+      <header class="view-header"><h1 id="title-today">Today</h1><span class="sync" data-sync="planner" data-errors-only hidden><span role="status"></span><button type="button" class="link"></button></span><div class="view-actions" id="today-actions"></div></header>
+      <div id="today-content"><p class="empty">Loading…</p></div>
+    </section>
+    <section class="view" id="view-tasks" aria-labelledby="title-tasks" hidden>
+      <header class="view-header"><h1 id="title-tasks">Tasks</h1><div class="view-actions" id="tasks-actions"></div></header>
+      <div id="tasks-content"><p class="empty">Loading…</p></div>
+    </section>
+    <section class="view" id="view-calendar" aria-labelledby="title-calendar" hidden>
+      <header class="view-header"><h1 id="title-calendar">Calendar</h1><div class="view-actions" id="calendar-actions"></div></header>
+      <div id="calendar-content"><p class="empty">Loading…</p></div>
+    </section>
+    <section class="view" id="view-routines" aria-labelledby="title-routines" hidden>
+      <header class="view-header"><h1 id="title-routines">Routines</h1><span class="sync" data-sync="planner" hidden><span role="status"></span><button type="button" class="link"></button></span><div class="view-actions" id="routines-actions"></div></header>
+      <div id="routines-content"><p class="empty">Loading…</p></div>
+    </section>
+    <section class="view" id="view-food" aria-labelledby="title-food" hidden>
+      <header class="view-header"><h1 id="title-food">Food</h1><span class="sync" data-sync="food" hidden><span role="status"></span><button type="button" class="link"></button></span><div class="view-actions" id="food-actions"></div></header>
+      <div id="food-content"><p class="empty">Loading…</p></div>
+    </section>
+    <section class="view" id="view-finances" aria-labelledby="title-finances" hidden>
+      <header class="view-header"><h1 id="title-finances">Finances</h1><span class="sync" data-sync="finances" hidden><span role="status"></span><button type="button" class="link"></button></span><div class="view-actions" id="finances-actions"></div></header>
+      <div id="finances-content"><p class="empty">Loading…</p></div>
+    </section>
+    <section class="view" id="view-fitness" aria-labelledby="title-fitness" hidden>
+      <header class="view-header"><h1 id="title-fitness">Fitness</h1><span class="sync" data-sync="fitness" hidden><span role="status"></span><button type="button" class="link"></button></span><div class="view-actions" id="fitness-actions"></div></header>
+      <div id="fitness-content"><p class="empty">Loading…</p></div>
+    </section>
+  </main>
+</div>
+<dialog id="editor-dialog" aria-labelledby="editor-title">
+  <div class="sheet">
+    <header class="sheet-header"><h2 id="editor-title"></h2><button type="button" class="icon-button" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></header>
+    <p class="sheet-error" role="alert" hidden></p>
+    <div id="editor-body"></div>
+  </div>
+</dialog>
+<dialog id="settings-dialog" aria-labelledby="settings-title">
+  <div class="sheet">
+    <header class="sheet-header"><h2 id="settings-title"></h2><button type="button" class="icon-button" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></header>
+    <p class="sheet-error" role="alert" hidden></p>
+    <div id="settings-body"></div>
+  </div>
+</dialog>
+<dialog id="more-dialog" aria-labelledby="more-title">
+  <div class="sheet">
+    <header class="sheet-header"><h2 id="more-title"></h2><button type="button" class="icon-button" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></header>
+    <p class="sheet-error" role="alert" hidden></p>
+    <div id="more-body"></div>
+  </div>
+</dialog>
+<dialog id="session-dialog" aria-labelledby="session-title">
+  <div class="sheet">
+    <header class="sheet-header"><h2 id="session-title"></h2><button type="button" class="icon-button" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></header>
+    <p class="sheet-error" role="alert" hidden></p>
+    <p id="session-announcement" class="sr-only" role="status" aria-live="polite"></p>
+    <div id="session-body"></div>
+  </div>
+</dialog>
+<dialog id="confirm-dialog" class="confirm" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-detail">
+  <div class="sheet"><h2 id="confirm-title"></h2><p id="confirm-detail" class="muted"></p>
+    <div class="sheet-actions"><button type="button" data-confirm="no">Cancel</button><button type="button" data-confirm="yes"></button></div>
+  </div>
+</dialog>
+<div id="toasts" class="toasts"></div>
 </body>
 </html>

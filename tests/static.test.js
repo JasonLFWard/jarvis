@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { DriveFoodRepository, FoodRepository, applyFoodChange, validateFood } from "../src/food.js";
 import { GoogleAuthorizationError, GoogleClient, SESSION_KEY, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, parseDate, readGoogleSession, recurringDeletionTargets, suggestTask } from "../src/google.js";
 import { importRecipe } from "../src/recipe-import.js";
-import { resizeColumns } from "../src/layout.js";
-import { DriveFinancesRepository, emptyFinances, fiveYearPlanText, validateFinances } from "../src/finances.js";
+import { TODAY_CARDS, moveCard, readCards } from "../src/layout.js";
+import { DriveFinancesRepository, addPlanItem, emptyFinances, fiveYearPlanText, formatPlan, nextDueDate, parsePlan, planYear, validateFinances, billEvent, nextReminder, syncBillEvent } from "../src/finances.js";
 import { DriveFitnessRepository, applyFitnessChange, emptyFitness, validateFitness } from "../src/fitness.js";
 import { DEFAULT_REST_SECONDS, GuidedWorkout } from "../src/guided-workout.js";
+import { putReminder, readTaskEvent, reminderTime, removeReminder, taskEvent, taskEventId } from "../src/reminders.js";
 import { LocalSnapshotRepository, LocalTestClient } from "../src/testing.js";
 import { DrivePlannerRepository, emptyPlanner, routineEvent, validatePlanner } from "../src/planner.js";
 
@@ -189,13 +190,30 @@ test("local test snapshots persist and reject conflicting or invalid data", asyn
   assert.deepEqual((await repo.read()).data, updated);
 });
 
-test("horizontal resize keeps the opposite edge fixed and stays inside the grid", () => {
-  assert.deepEqual(resizeColumns(4, 6, 2, "w"), { start: 6, width: 4 });
-  assert.deepEqual(resizeColumns(4, 6, -8, "w"), { start: 1, width: 9 });
-  assert.deepEqual(resizeColumns(4, 6, 10, "w"), { start: 8, width: 2 });
-  assert.deepEqual(resizeColumns(4, 6, 2, "e"), { start: 4, width: 8 });
-  assert.deepEqual(resizeColumns(4, 6, -10, "e"), { start: 4, width: 2 });
-  assert.deepEqual(resizeColumns(4, 6, 10, "e"), { start: 4, width: 9 });
+test("Today card preferences keep valid choices and fall back to defaults", () => {
+  const ids = TODAY_CARDS.map((card) => card.id);
+  for (const raw of [null, "", "not json", "{}"]) assert.deepEqual(readCards(raw).map((card) => card.id), ids);
+  const saved = readCards(JSON.stringify([{ id: "money", visible: true }, { id: "focus", visible: false }, { id: "money", visible: false }, { id: "unknown", visible: true }, null]));
+  assert.deepEqual(saved.filter((card) => ["money", "focus"].includes(card.id)), [{ id: "money", visible: true }, { id: "focus", visible: false }]);
+  assert.deepEqual(saved.map((card) => card.id).sort(), [...ids].sort());
+  assert.equal(saved[saved.findIndex((card) => card.id === "focus") + 1].id, "calendar", "a newly added card follows its usual neighbor");
+});
+
+test("Today cards move one place and stop at the ends", () => {
+  const cards = readCards(null);
+  assert.deepEqual(moveCard(cards, cards[0].id, 1).map((card) => card.id).slice(0, 2), [cards[1].id, cards[0].id]);
+  assert.equal(moveCard(cards, cards[0].id, -1), cards);
+  assert.equal(moveCard(cards, cards.at(-1).id, 1), cards);
+});
+
+test("every icon used by the app exists in the page", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
+  const [html, app, ui] = await Promise.all(["../index.html", "../src/app.js", "../src/ui.js"].map(read));
+  const symbols = new Set([...html.matchAll(/<symbol id="i-([a-z]+)"/g)].map((match) => match[1]));
+  const used = [...(app + ui).matchAll(/\bicon(?:Button)?\("([a-z]+)"/g), ...html.matchAll(/href="#i-([a-z]+)"/g)].map((match) => match[1]);
+  assert.ok(used.length > 10);
+  for (const name of used) assert.ok(symbols.has(name), `missing icon ${name}`);
 });
 
 test("native event date-time inputs preserve unchanged instants and validate local edits", () => {
@@ -783,4 +801,146 @@ test("Google pagination and task writes use correct API parameters", async () =>
   assert.match(calls[1].url, /showAssigned=true/);
   await client.task("complete", "list", "task", { status: "completed" });
   assert.deepEqual(JSON.parse(calls[2].options.body), { status: "completed" });
+});
+
+test("five-year plan text converts to a checklist without losing goals", () => {
+  const text = "Buy a house\n\n- Learn Japanese\n2027 (target: 5000.25)\n[ ] Legacy goal\n2028\n[x] Finished";
+  const lines = parsePlan(text);
+  assert.equal(formatPlan(lines), "[ ] Buy a house\n[ ] Learn Japanese\n2027 (target: 5000.25)\n[ ] Legacy goal\n2028\n[x] Finished");
+  assert.deepEqual(parsePlan(formatPlan(lines)), lines);
+  assert.equal(planYear(lines, 1), "");
+  assert.equal(planYear(lines, 3), "2027");
+  assert.equal(formatPlan(lines.toSpliced(3, 1)).includes("2027 (target: 5000.25)"), true, "a year with a target is kept");
+  assert.equal(formatPlan(lines.toSpliced(5, 1)).includes("2028"), false, "an empty year disappears");
+  assert.deepEqual(parsePlan("[ ] 2029"), [{ type: "item", text: "2029", done: false }]);
+});
+
+test("plan goals are added under their year in order", () => {
+  let lines = addPlanItem([], { text: "Later" }, "2030");
+  lines = addPlanItem(lines, { text: "Sooner" }, "2028");
+  lines = addPlanItem(lines, { text: "Any time" });
+  lines = addPlanItem(lines, { text: "Also sooner", done: true }, "2028");
+  assert.equal(formatPlan(lines), "[ ] Any time\n2028\n[ ] Sooner\n[x] Also sooner\n2030\n[ ] Later");
+});
+
+test("budget dates roll over monthly and are validated", () => {
+  const at = (day, ...from) => { const date = nextDueDate(day, new Date(...from)); return [date.getFullYear(), date.getMonth() + 1, date.getDate()]; };
+  assert.deepEqual(at(15, 2027, 0, 15), [2027, 1, 15]);
+  assert.deepEqual(at(5, 2026, 11, 31), [2027, 1, 5]);
+  assert.deepEqual(at(31, 2027, 1, 3), [2027, 2, 28]);
+  const data = emptyFinances(2027);
+  data.budget.categories.push({ id: "a", name: "Rent", planned: 1, actual: 0, dueDay: 1, autopay: true });
+  validateFinances(data);
+  for (const bad of [{ dueDay: 0 }, { dueDay: 32 }, { dueDay: 1.5 }, { autopay: "yes" }]) {
+    const copy = structuredClone(data);
+    Object.assign(copy.budget.categories[0], bad);
+    assert.throws(() => validateFinances(copy), /invalid budget category/);
+  }
+});
+
+test("automatic sessions fill missing durations, run hands-free and catch up after sleeping", () => {
+  const set = (id, duration) => ({ id, reps: 5, weight: null, unit: "lb", duration, notes: "" });
+  const workout = { id: "w", name: "W", exercises: [{ id: "e", name: "Squat", restSeconds: 10, sets: [set("1", null), set("2", 20), set("3", null)] }] };
+  const session = new GuidedWorkout(workout, "timed", 0, { setSeconds: 30 });
+  session.sync(29999);
+  assert.deepEqual([session.phase, session.index], ["set", 0]);
+  session.sync(30000);
+  assert.equal(session.phase, "rest");
+  session.sync(40000);
+  assert.deepEqual([session.phase, session.index, session.remaining(40000)], ["set", 1, 20000]);
+  session.finishSet(45000);
+  session.skipRest(46000);
+  assert.deepEqual([session.phase, session.index, session.remaining(46000)], ["set", 2, 30000]);
+  const asleep = new GuidedWorkout(workout, "timed", 0, { setSeconds: 30 });
+  asleep.sync(65000);
+  assert.deepEqual([asleep.phase, asleep.index], ["rest", 1]);
+  asleep.sync(1e7);
+  assert.deepEqual([asleep.phase, asleep.elapsed(2e7)], ["complete", 100000]);
+  assert.equal(workout.exercises[0].sets[0].duration, null);
+  for (const setSeconds of [0, 1.5, NaN, 3601]) assert.throws(() => new GuidedWorkout(workout, "timed", 0, { setSeconds }), /Seconds per set/);
+});
+
+test("bill reminders repeat monthly, pop up ahead of time and skip ones already missed", async () => {
+  const previous = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const bill = (dueDay, days, extra = {}) => ({ name: "Rent", dueDay, autopay: false, reminder: { eventId: "e", days, time: "09:00" }, ...extra });
+    const now = new Date(2027, 0, 4, 12);
+    const body = billEvent(bill(5, 0), now, "America/New_York");
+    assert.equal(body.summary, "Pay Rent");
+    assert.equal(body.start.dateTime, "2027-01-05T09:00:00-05:00");
+    assert.equal(body.end.dateTime, "2027-01-05T09:15:00-05:00");
+    assert.deepEqual(body.recurrence, ["RRULE:FREQ=MONTHLY;BYMONTHDAY=5"]);
+    assert.deepEqual(body.reminders, { useDefault: false, overrides: [{ method: "popup", minutes: 0 }] });
+    assert.equal(localDate(nextReminder(bill(5, 1), now).at), "2027-02-04", "this month's reminder time has passed");
+    assert.equal(billEvent(bill(5, 3), now, "UTC").reminders.overrides[0].minutes, 4320);
+    assert.equal(billEvent(bill(5, 0, { autopay: true }), now, "UTC").summary, "Rent comes out");
+    const client = new LocalTestClient(memoryStorage());
+    await client.event("create", null, { id: "last", ...billEvent(bill(31, 0), now, "America/New_York") });
+    const days = (await client.loadEvents(new Date(2027, 0, 1), new Date(2027, 4, 1))).map((event) => event.id);
+    assert.deepEqual(days, ["last_2027-01-31", "last_2027-02-28", "last_2027-03-31", "last_2027-04-30"]);
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
+
+test("bill reminder events are reused, recreated, removed and safely retried", async () => {
+  const calls = [];
+  let fail = {};
+  const client = new GoogleClient("token", 3600, async (url, { method, body }) => {
+    const id = url.split("/events/")[1] ?? JSON.parse(body).id;
+    calls.push(`${method} ${id}`);
+    const status = fail[method] ?? 200;
+    return status === 200 ? Response.json({}) : new Response("", { status });
+  });
+  const now = new Date(2027, 0, 1), off = { name: "Rent", dueDay: 5, autopay: false };
+  const on = { ...off, reminder: { eventId: "old", days: 1, time: "09:00" } };
+  const run = (before, after, failures = {}) => { fail = failures; calls.length = 0; return syncBillEvent(client, before, after, "new", now, "UTC"); };
+  assert.equal(await run(undefined, on), "new");
+  assert.deepEqual(calls, ["POST new"]);
+  assert.equal(await run(on, { ...on, actual: 50 }), null);
+  assert.deepEqual(calls, [], "amount changes do not touch the calendar");
+  assert.equal(await run(on, { ...on, dueDay: 6 }), "old");
+  assert.deepEqual(calls, ["PATCH old"]);
+  assert.equal(await run(on, { ...on, dueDay: 6 }, { PATCH: 404 }), "new");
+  assert.deepEqual(calls, ["PATCH old", "POST new"]);
+  assert.equal(await run(undefined, on, { POST: 409 }), "new");
+  assert.deepEqual(calls, ["POST new", "PATCH new"], "a retry updates the event that was already made");
+  assert.equal(await run(on, off, { DELETE: 410 }), null);
+  assert.deepEqual(calls, ["DELETE old"]);
+  await assert.rejects(run(undefined, on, { POST: 500 }), /500/);
+  const data = emptyFinances(2027);
+  data.budget.categories.push({ id: "a", planned: 1, actual: 0, ...on });
+  validateFinances(data);
+  for (const bad of [{ dueDay: undefined }, { reminder: { ...on.reminder, time: "25:00" } }, { reminder: { ...on.reminder, days: -1 } }, { reminder: null }]) {
+    assert.throws(() => validateFinances({ ...data, budget: { ...data.budget, categories: [{ ...data.budget.categories[0], ...bad }] } }), /invalid budget category/);
+  }
+});
+
+test("task reminders use one valid event per task and survive a round trip", async () => {
+  const previous = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    assert.match(taskEventId("MTIz_-aZ"), /^[a-v0-9]{5,1024}$/);
+    assert.notEqual(taskEventId("aB"), taskEventId("Ab"));
+    const reminder = { day: "2027-03-15", time: "08:30", days: 3 }, id = taskEventId("t");
+    const client = new LocalTestClient(memoryStorage());
+    await client.event("create", null, { summary: "Unrelated", start: { dateTime: "2027-03-15T09:00:00Z" }, end: { dateTime: "2027-03-15T10:00:00Z" } });
+    await putReminder(client, id, taskEvent("Call", reminder, "America/New_York"));
+    await putReminder(client, id, taskEvent("Call back", reminder, "America/New_York"));
+    const events = await client.loadTaskReminders();
+    assert.deepEqual(events.map(readTaskEvent), [{ eventId: id, title: "Call back", ...reminder }]);
+    assert.equal(events[0].reminders.overrides[0].minutes, 4320);
+    assert.equal(localDateTimeInput(reminderTime(reminder)), "2027-03-12T08:30");
+    await removeReminder(client, id);
+    await removeReminder(client, id);
+    assert.equal((await client.loadTaskReminders()).length, 0);
+    let requested;
+    await new GoogleClient("token", 3600, async (url) => { requested = new URL(url); return Response.json({ items: [] }); }).loadTaskReminders();
+    assert.equal(requested.searchParams.get("privateExtendedProperty"), "jarvis=task");
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
 });

@@ -11,19 +11,29 @@ choices below unless the user asks to change them.
 - Keep the interface minimal without removing features. Show selection-dependent
   actions only when there is a relevant selection; event edit and delete
   controls appear only for a selected event.
-- Prefer icon-only buttons where practical, using recognizable icons and
-  accessible names. Use plus signs for add actions and floppy disks for save
-  actions where practical.
-- Give icon controls a consistent, visible border and center icons within their
-  boxes. Indicate keyboard focus visibly without adding an outline.
+- Give each screen one glowing primary action. Everything else stays quiet.
+- Show frequent actions directly; open an item to edit or delete it. Keep to two
+  levels: the screen, then one dialog.
+- A checkbox always completes the thing beside it. Selecting items for bulk
+  actions happens only after **Select**.
+- Use recognizable icons with accessible names: plus signs for add and floppy
+  disks for save. Pair the icon with a word on primary or ambiguous actions.
+- Center icons within their boxes with a consistent, soft border. Indicate
+  keyboard focus with color and a glow rather than a drawn outline.
+- Keep text short. Say what the user needs at that moment, and leave
+  explanations to the README. Do not label the ordinary case (for example, only
+  mark events that *are* recurring).
+- Confirm destructive actions in the app's own dialog, and offer Undo where the
+  action can be safely reversed. Keep unsaved text when the screen refreshes.
 - Keep buttons aligned and use readable spacing, clear grouping, sufficient
   contrast, visible keyboard focus, and comfortable interaction targets.
 - Default to dark mode while respecting an explicitly saved theme.
 
 ## Visual direction
 
-- Use a calm, restrained palette with a single primary action color; reserve
-  other accents for section identity and meaningful status.
+- Use a calm, restrained palette with a single primary action color. Cyan means
+  interactive or done, magenta means now, overdue, or over budget, and event
+  colors come from the calendar.
 - Prefer solid, clearly separated surfaces and readable type; reserve gradients,
   glows, and transparency for the dark theme's nighttime atmosphere and key
   actions.
@@ -36,18 +46,18 @@ choices below unless the user asks to change them.
 
 ## Layout
 
-- Let sections resize to use available space, while preserving user-customized
-  layouts. Keep the calendar full width by default.
-- Preserve the restored original desktop page margins and responsive mobile
-  spacing. Avoid horizontal page overflow; allow the calendar itself to scroll
-  sideways when needed.
+- Open on **Today**. Give each area its own screen, with navigation along the top
+  on desktop and along the bottom on phones. Design both with equal care.
+- Let people choose and order the Today cards in Settings; the app handles sizes.
+- Keep the calendar full width. Show a week as a vertical list on phones; allow
+  the month grid itself to scroll sideways. Avoid horizontal page overflow.
 - Place the day, week, and month controls directly above the calendar and
   labeled previous and next navigation below it. Put the day-level plus action
   at the bottom right of each day.
-- Do not show a weekly date-range heading. Display event times to the minute,
-  without altering the underlying event timestamps.
-- Place Drive sync status in smaller text beside the section heading; keep sync
-  controls and errors accessible.
+- Do not show a weekly date-range heading in the calendar. Display event times
+  to the minute, without altering the underlying event timestamps.
+- Show sync status in small text beside the section heading only while something
+  is pending or wrong. Keep all sync controls in Settings.
 
 ## Feature priorities
 
@@ -55,9 +65,15 @@ choices below unless the user asks to change them.
 - Support routine building with selectable days and calendar export. Preserve
   bulk deletion of selected past and future routine occurrences or series.
 - Keep income, remaining money, budget vs actual, and total debt visible in
-  finances. The income, budget, and debt summary cards open their editors;
+  finances. The income card opens its editor, and the budget and debt cards show
+  their lists;
   categories and individual debts continue to determine the calculated totals.
-- Keep the five-year plan as one editable text box.
+- Keep the five-year plan as a checklist, optionally grouped by year.
+- Give each budget category a monthly date and say whether it is paid by hand or
+  comes out automatically. Phone reminders are optional and off by default.
+- Show the calendar on Today. Routines start folded on Today and fully open on
+  the Routines screen.
+- Always offer both manual and automatic (timed) workout sessions.
 
 ## Local testing
 

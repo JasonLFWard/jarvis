@@ -66,9 +66,12 @@ export class LocalTestClient {
     const overrides = this.read("event-overrides", {});
     return events.flatMap((event) => {
       if (!event.recurrence) return [event];
-      const rule = /^RRULE:FREQ=WEEKLY;BYDAY=((?:SU|MO|TU|WE|TH|FR|SA)(?:,(?:SU|MO|TU|WE|TH|FR|SA))*)$/.exec(event.recurrence[0]);
-      if (!rule || event.recurrence.length !== 1) throw new Error("Unsupported local test recurrence.");
-      const days = rule[1].split(",");
+      const weekly = /^RRULE:FREQ=WEEKLY;BYDAY=((?:SU|MO|TU|WE|TH|FR|SA)(?:,(?:SU|MO|TU|WE|TH|FR|SA))*)$/.exec(event.recurrence[0]);
+      const monthly = /^RRULE:FREQ=MONTHLY;BYMONTHDAY=(?:(\d+)|([\d,]+);BYSETPOS=-1)$/.exec(event.recurrence[0]);
+      if (!(weekly || monthly) || event.recurrence.length !== 1) throw new Error("Unsupported local test recurrence.");
+      const monthDay = monthly && Math.max(...(monthly[1] || monthly[2]).split(",").map(Number));
+      const occurs = (day) => weekly ? weekly[1].split(",").includes(weekdays[day.getDay()])
+        : day.getDate() === (monthly[1] ? monthDay : Math.min(monthDay, new Date(day.getFullYear(), day.getMonth() + 1, 0).getDate()));
       const first = new Date(event.start.dateTime);
       const last = new Date(event.end.dateTime);
       if (Number.isNaN(first.valueOf()) || Number.isNaN(last.valueOf())) throw new Error("Invalid local test recurrence.");
@@ -77,7 +80,7 @@ export class LocalTestClient {
         Date.UTC(first.getFullYear(), first.getMonth(), first.getDate())) / 86400000;
       const result = [];
       for (let day = addDays(start, -1); day < end; day = addDays(day, 1)) {
-        if (day < firstDay || !days.includes(weekdays[day.getDay()])) continue;
+        if (day < firstDay || !occurs(day)) continue;
         const begins = new Date(day.getFullYear(), day.getMonth(), day.getDate(), first.getHours(), first.getMinutes(), first.getSeconds(), first.getMilliseconds());
         const ends = new Date(day.getFullYear(), day.getMonth(), day.getDate() + dayOffset, last.getHours(), last.getMinutes(), last.getSeconds(), last.getMilliseconds());
         const id = `${event.id}_${localDate(day)}`;
@@ -100,6 +103,10 @@ export class LocalTestClient {
     });
   }
 
+  async loadTaskReminders() {
+    return this.read("events", []).filter((event) => event.extendedProperties?.private?.jarvis === "task");
+  }
+
   async task(action, listId, taskId, body) {
     const lists = await this.loadTasks();
     const list = lists.find((item) => item.id === listId);
@@ -119,13 +126,14 @@ export class LocalTestClient {
   async event(action, eventId, body) {
     const events = await this.loadEvents();
     if (action === "create") {
-      events.push({ ...body, id: crypto.randomUUID() });
+      if (body.id && events.some((event) => event.id === body.id)) throw Object.assign(new Error("Test event already exists."), { status: 409 });
+      events.push({ id: crypto.randomUUID(), ...body });
     } else {
       const index = events.findIndex((event) => event.id === eventId);
       if (index < 0) {
         const master = events.find((event) => event.recurrence && eventId.startsWith(`${event.id}_`) &&
           /^\d{4}-\d{2}-\d{2}$/.test(eventId.slice(event.id.length + 1)));
-        if (!master) throw new Error("Test event not found.");
+        if (!master) throw Object.assign(new Error("Test event not found."), { status: 404 });
         const overrides = this.read("event-overrides", {});
         if (action === "delete") overrides[eventId] = null;
         else if (action === "edit") overrides[eventId] = body;

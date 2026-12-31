@@ -1,3 +1,6 @@
+import { addDays, localDate } from "./google.js";
+import { isMissing, putReminder, reminderEvent, removeReminder } from "./reminders.js";
+
 export const emptyFinances = (year = new Date().getFullYear()) => ({
   version: 1,
   budget: { month: `${year}-${String(new Date().getMonth() + 1).padStart(2, "0")}`, income: 0, categories: [] },
@@ -23,6 +26,99 @@ export function fiveYearPlanText(finances) {
   }).join("\n");
 }
 
+const YEAR_HEADING = /^(20\d{2})(?: \(target: [\d.]+\))?:?$/;
+
+// The plan is stored as text, one line per heading or "[ ] item", so older saved plans still open.
+export function parsePlan(value) {
+  return value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+    const heading = YEAR_HEADING.exec(line);
+    if (heading) return { type: "heading", text: line, year: heading[1] };
+    const box = /^\[([ xX]?)\]\s*(.+)$/.exec(line);
+    return box ? { type: "item", text: box[2], done: /x/i.test(box[1]) } : { type: "item", text: line.replace(/^[-*•]\s+/, ""), done: false };
+  });
+}
+
+export function formatPlan(lines) {
+  return lines.filter((line, index) => line.type === "item" || line.text !== line.year || lines[index + 1]?.type === "item")
+    .map((line) => line.type === "heading" ? line.text : `[${line.done ? "x" : " "}] ${line.text}`).join("\n");
+}
+
+export function planYear(lines, index) {
+  return lines.slice(0, index).findLast((line) => line.type === "heading")?.year ?? "";
+}
+
+export function addPlanItem(lines, item, year = "") {
+  const result = [...lines];
+  let start = 0;
+  if (year) {
+    start = result.findIndex((line) => line.type === "heading" && line.year === year);
+    if (start < 0) {
+      const later = result.findIndex((line) => line.type === "heading" && line.year > year);
+      start = later < 0 ? result.length : later;
+      result.splice(start, 0, { type: "heading", text: year, year });
+    }
+    start += 1;
+  }
+  const next = result.findIndex((line, index) => index >= start && line.type === "heading");
+  result.splice(next < 0 ? result.length : next, 0, { type: "item", done: false, ...item });
+  return result;
+}
+
+// Monthly bills use the last day of the month when their day doesn't exist.
+export function nextDueDate(day, from) {
+  const inMonth = (offset) => {
+    const last = new Date(from.getFullYear(), from.getMonth() + offset + 1, 0).getDate();
+    return new Date(from.getFullYear(), from.getMonth() + offset, Math.min(day, last));
+  };
+  return inMonth(0) >= from ? inMonth(0) : inMonth(1);
+}
+
+// The next time a bill's reminder will go off, and the due date it is for.
+export function nextReminder({ dueDay, reminder }, now) {
+  const [hour, minute] = reminder.time.split(":").map(Number);
+  let due = nextDueDate(dueDay, new Date(now.getFullYear(), now.getMonth(), now.getDate()));
+  const at = () => { const day = addDays(due, -reminder.days); return new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, minute); };
+  while (at() <= now) due = nextDueDate(dueDay, addDays(due, 1));
+  return { due, at: at() };
+}
+
+// A monthly Google Calendar event whose popup is what notifies the phone.
+export function billEvent(item, now, timeZone) {
+  const { due } = nextReminder(item, now);
+  const days = item.dueDay > 28 ? `${Array.from({ length: item.dueDay - 27 }, (_, index) => 28 + index).join(",")};BYSETPOS=-1` : item.dueDay;
+  return {
+    ...reminderEvent({
+      summary: item.autopay ? `${item.name} comes out` : `Pay ${item.name}`,
+      description: "Bill reminder from Jarvis. Change it under Finances.",
+      day: localDate(due), time: item.reminder.time, days: item.reminder.days,
+    }, timeZone),
+    recurrence: [`RRULE:FREQ=MONTHLY;BYMONTHDAY=${days}`],
+  };
+}
+
+// Makes the calendar match the bill and returns the event id, or null when nothing had to change.
+// The caller picks newId and reuses it on a retry, so an unconfirmed create can't leave two series.
+export async function syncBillEvent(client, previous, item, newId, now, timeZone) {
+  const old = previous?.reminder;
+  if (!item.reminder) {
+    if (old) await removeReminder(client, old.eventId);
+    return null;
+  }
+  const relevant = ({ name, dueDay, autopay, reminder }) => JSON.stringify([name, dueDay, Boolean(autopay), reminder.days, reminder.time]);
+  if (old && relevant(previous) === relevant(item)) return null;
+  const body = billEvent(item, now, timeZone);
+  if (old) {
+    try { await client.event("edit", old.eventId, body); return old.eventId; } catch (error) { if (!isMissing(error)) throw error; }
+  }
+  await putReminder(client, newId, body);
+  return newId;
+}
+
+function validReminder(value) {
+  return value && text(value.eventId, 1024, true) && Number.isInteger(value.days) && value.days >= 0 && value.days <= 28 &&
+    typeof value.time === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value.time);
+}
+
 export function validateFinances(value) {
   if (!value || value.version !== 1 || !value.budget ||
       !/^\d{4}-\d{2}$/.test(value.budget.month) ||
@@ -38,7 +134,10 @@ export function validateFinances(value) {
   for (const category of value.budget.categories) {
     if (!category || !text(category.id, 100, true) || categoryIds.has(category.id) ||
         !text(category.name, 100, true) || !nonnegativeNumber(category.planned) ||
-        !nonnegativeNumber(category.actual)) {
+        !nonnegativeNumber(category.actual) ||
+        (category.dueDay !== undefined && (!Number.isInteger(category.dueDay) || category.dueDay < 1 || category.dueDay > 31)) ||
+        (category.autopay !== undefined && typeof category.autopay !== "boolean") ||
+        (category.reminder !== undefined && (!category.dueDay || !validReminder(category.reminder)))) {
       throw new Error("Finances data contains an invalid budget category.");
     }
     categoryIds.add(category.id);

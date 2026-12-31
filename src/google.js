@@ -110,7 +110,7 @@ export function suggestTask(lists) {
       }
       if (task.due) dates.push([task.due.slice(0, 10), "Scheduled"]);
       dates.sort((a, b) => a[0].localeCompare(b[0]));
-      candidates.push({ title: task.title || "Untitled task", list: list.title, date: dates[0]?.[0] || "9999-12-31", reason: dates[0]?.[1] || "" });
+      candidates.push({ listId: list.id, taskId: task.id, title: task.title || "Untitled task", list: list.title, date: dates[0]?.[0] || "9999-12-31", reason: dates[0]?.[1] || "" });
     }
   }
   candidates.sort((a, b) => a.date.localeCompare(b.date));
@@ -214,7 +214,7 @@ export class GoogleClient {
       signal: AbortSignal.timeout(20000),
     });
     if (response.status === 401) throw new GoogleAuthorizationError("Google authorization expired or was revoked. Connect Google again.", this);
-    if (!response.ok) throw new Error(`Google request failed (${response.status}). Check permissions or reconnect Google.`);
+    if (!response.ok) throw Object.assign(new Error(`Google request failed (${response.status}). Check permissions or reconnect Google.`), { status: response.status });
     return response.status === 204 ? null : response.json();
   }
 
@@ -246,6 +246,10 @@ export class GoogleClient {
       timeMin: start.toISOString(), timeMax: end.toISOString(), singleEvents: "true",
       orderBy: "startTime", maxResults: "250",
     });
+  }
+
+  loadTaskReminders() {
+    return this.pages(EVENTS, { privateExtendedProperty: "jarvis=task", maxResults: "250" });
   }
 
   task(action, listId, taskId, body) {

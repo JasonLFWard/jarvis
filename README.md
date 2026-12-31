@@ -38,9 +38,10 @@ storage. Recipe-link imports still contact the external recipe service. Exit
 testing mode to return to sign-in. Test mode is not shown on the published site.
 The manually created preview below does not include Git revision information.
 
-On the dashboard, **Settings** contains the theme and sign-out controls. Each
-data section shows its sync status beside its heading; the sync-options cog contains
-sync, refresh, and any conflict-recovery actions.
+**Settings** contains the theme, the Today screen cards, data sync, and sign-out.
+A section shows its sync status beside its heading only while changes are waiting
+or something failed. Refresh and conflict-recovery actions are under
+**Settings > Data**.
 
 1. Install [Node.js](https://nodejs.org/) 20 or newer, Python 3 with the Windows
    Python launcher (`py`), and Git. Open PowerShell in the repository folder and
@@ -89,8 +90,8 @@ sync, refresh, and any conflict-recovery actions.
 
    **Connected tests use real Google data.** Create temporary tasks and events
    you can safely remove, and use a test account or carefully chosen food data.
-   Check calendar navigation and event creation, task selection, homepage
-   customization, and meal saving. Food changes are saved locally and later
+   Check calendar navigation and event creation, task completion and selection,
+   Today cards, and meal saving. Food changes are saved locally and later
    synced to Drive; use **Sync now** to verify without waiting.
 
 5. Press **Ctrl+C** in PowerShell to stop the server. Return to the repository
@@ -156,27 +157,32 @@ Google OAuth verification. The app can
 create, edit, complete, reopen, and delete tasks, and create, edit, and delete
 primary-calendar events.
 
-Use the checkboxes to reveal controls for completing or deleting multiple tasks. The labeled
-arrows below the calendar move to the previous or next displayed period. Default
-sections fill the available width; existing customized layouts are retained. Right-click a
-day (or use the **+** button at its bottom right) to create a timed or all-day event.
-**Customize homepage** lets you move sections by dragging their titles or using
-the move buttons. Drag a section's edges or corners to resize it; widths snap
-to the grid, and shorter sections scroll. Moving sections reflows their grid
-positions. The bottom-right resize handle also supports arrow keys, and width
-and height controls remain available. On narrow
-screens, sections fill the available width. The layout is saved for that Google
-account in this browser, not synced between devices. The theme defaults to dark;
-use **Light mode** or **Dark mode** to change it for this browser and origin.
+The app opens on **Today**: the task to do now, your top three, the calendar,
+today's schedule, and today's routines. Meals, money, and workout cards are optional. Choose and
+order cards under **Settings > Today screen**; the choice is saved for that Google
+account in this browser, not synced between devices. It replaces the earlier
+drag-and-resize homepage layout. The theme defaults to dark.
 
-Task deletion is immediate. Deleting a task assigned from Docs or Chat may also
+Checking a task completes it, with **Undo**. Open a task to edit or delete it.
+With a date set, **Phone reminder** adds an event to the primary Google Calendar
+with a popup on the day or up to a week before; the phone's Google Calendar app
+shows it. Completing or deleting the task in Jarvis removes the event. A task
+completed in another app loses its reminder the next time Jarvis loads, but one
+rescheduled or deleted elsewhere keeps its old reminder.
+**Select** completes or deletes several at once. Under **Completed**, clear tasks
+one by one or with **Clear all**; clearing permanently deletes them from Google
+Tasks. Open a calendar event to edit or
+delete it. Right-click a day (or use its **+** button) to create a timed or
+all-day event. The labeled arrows below the calendar move between periods.
+
+Task deletion cannot be undone. Deleting a task assigned from Docs or Chat may also
 delete its original. Recurring event changes affect the displayed occurrence
 only. Calendar occurrences are labeled as recurring or not. The Google Tasks
 REST API does not expose a task's recurrence, so the app cannot determine
 whether a task repeats; check Google Tasks for that information. Events open in
 a dialog with native date and time controls (their appearance depends on the
 browser and device). Timed events use the device's local time zone; unchanged
-event times retain their original instant. All-day end dates are exclusive. The next-task
+event times retain their original instant. All-day events end on the last day you choose. The next-task
 suggestion uses today's selected priorities first, then task dates and list
 order; it does not consider availability.
 
@@ -193,8 +199,8 @@ days, starting on or after the chosen date, using the device's time zone.
 There is no automatic end date. Each export creates another series, so check the
 calendar before retrying an uncertain export. Calendar events are independent:
 editing or deleting the routine does not update or remove exported events.
-In the Calendar section, select an event to edit or delete it. Select recurring
-occurrences across dates to reveal bulk deletion options, review the selection,
+In Calendar, open an event to edit or delete it. Use **Select** to choose recurring
+occurrences across dates, review the selection,
 and delete either those occurrences or their entire series. Bulk deletion applies
 only to recurring events, even when non-recurring events are selected. The
 selection persists while navigating dates but clears on reload or sign-out. Deleting
@@ -204,7 +210,7 @@ recurring events, not just routines exported by Jarvis. Local testing mode simul
 occurrences using the device's current time zone; it is not a full Calendar
 simulation.
 
-Under **Next task to focus on**, choose up to three existing open tasks for the
+On **Today**, choose up to three existing open tasks as your top three for the
 current local date. The first unfinished choice becomes the focus suggestion;
 if none is available, the usual date-based suggestion remains. Completed choices
 stay visible for that day. Unavailable or deleted tasks remain listed until
@@ -216,34 +222,43 @@ to the signed-in account's private Google Drive app-data folder, separately from
 tasks and calendar events. Use **Sync now** to sync sooner. Pending changes
 survive sign-out in the same browser and origin; clearing site data removes
 them. Unsubmitted forms are not saved. Sync stops on a conflicting Drive copy;
-export pending changes under **Sync options** before discarding them. Avoid
+export pending changes under **Settings > Data** before discarding them. Avoid
 simultaneous edits in multiple tabs or devices because Drive writes are not
 atomic conditional updates. The planner file is limited to 1 MB.
 
 ## Finances
 
-Select the income, budget vs actual, or total debt summary to open its editor.
+Select income to edit it, or budget vs actual or total debt to show that list.
+Select a category or debt to edit or delete it.
 Budget and debt totals are calculated from categories and individual debts;
 monthly remaining is income minus actual expenses. The summary remains visible.
-The five-year plan is a single editable text box. Existing
-yearly goals, targets and task completion states appear as text; the original
-structured plan is retained in the saved data. Finance changes
+A budget category can have a day of the month and either **I pay it** or **Comes
+out automatically**; the list shows the next date. With a day set, **Phone
+reminder** adds a monthly event to the primary Google Calendar with a popup on
+the day or up to a week before, at the chosen time. The phone's Google Calendar
+app shows the notification, so it must be signed in to the same account with
+notifications allowed. Editing, turning off, or deleting the reminder or its
+category updates that event; editing the event in Google Calendar does not
+change Jarvis. Local testing mode sends no notifications. The five-year plan is a
+checklist: add goals, optionally under a year, check them off, or select one to
+edit or delete it. Text from the earlier plan box becomes one goal per line. Finance changes
 are saved locally and synced to the account's private Drive app-data folder.
 Unsubmitted edits are not synced.
 
 ## Fitness
 
 Create workouts and exercises, then add sets together with reps, weight, and an
-optional duration. The compact set summary has an **Edit set details** control
-for editing individual sets, including duration and notes. Set a rest time for
+optional duration. Open an exercise to add sets, or select a set to edit it,
+including duration and notes. Set a rest time for
 each exercise when adding or editing it; older exercises default to 60 seconds.
 
-**Start session** guides you through the workout in this tab. Choose manual
-(complete each set yourself), timed intervals (every set needs a positive
-duration), or mixed (sets with positive durations are timed; the rest are
-manual). The exercise's rest follows each set except the final one; skip it if
-needed. Start the next set when ready, so a background tab never starts
-exercises unattended. Pause and resume stop and restart the clock. Timers use
+**Start** guides you through the workout in this tab. Choose **Manual** (press
+**Complete set** yourself) or **Automatic**, where sets and rests run on a timer
+and the next set starts by itself. Sets without their own duration use the
+seconds you enter when starting. **Mixed** appears when only some sets have a
+duration: those count down and the rest are manual. The exercise's rest follows
+each set except the final one; skip it if needed. An automatic session keeps
+running in a background tab, so pause it if you step away. Pause and resume stop and restart the clock. Timers use
 elapsed time and catch up when the tab becomes active. Session progress is not
 saved and ends when the session is closed, the page is reloaded, or you sign
 out; the saved workout is not changed.
@@ -283,7 +298,7 @@ immediately.
 
 The app also checks Drive about every two minutes when there are no pending
 changes or unsaved form edits. If Drive data has changed since the local batch
-started, sync stops and keeps the local copy. Under **Sync options**, export
+started, sync stops and keeps the local copy. Under **Settings > Data**, export
 pending changes before discarding them and refreshing, then review and re-enter
 any needed changes.
 **Avoid saving from multiple tabs or devices at the same time**: Drive writes
@@ -296,19 +311,17 @@ Drive starts empty. The old GitHub token is removed from this tab's session
 storage when the updated app opens. Revoke any token you no longer need in
 GitHub settings.
 
-Save all three meal selections for a day together with the floppy disk icon
-(**Save day**). Adding or
+Select a day in the meal plan to choose its three meals, then **Save**. Adding or
 replacing a meal copies its ingredient lines to the shopping list.
 Saving an unchanged slot does not add them again. Ingredients are not combined,
 and deleting a meal or recipe does not remove shopping items. Deleting a recipe
-removes it from meal slots. A day with saved meals shows a pencil; select it to
-edit the day without deleting its saved meals.
+removes it from meal slots.
 
 ### Import recipes
 
-In **Add recipe**, paste an individual link from the
-[Open Recipe Corpus cookbook](https://cookbook.airon.app/) and select **Try
-importing link**. Review the fields before saving. Imports use the corpus API;
+In **New recipe**, paste an individual link from the
+[Open Recipe Corpus cookbook](https://cookbook.airon.app/) and select **Import
+from link**. Review the fields before saving. Imports use the corpus API;
 some cookbook recipes may not be available there. Unsupported links and failed
 imports leave the form available for manual entry. Importing replaces the
 current recipe fields after confirmation and preserves the source and licence
