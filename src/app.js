@@ -768,7 +768,7 @@ async function settle(action) {
 
 function money(value) {
   const amount = Number.isFinite(Number(value)) ? Number(value) : 0;
-  return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(amount);
+  return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(amount);
 }
 
 function nonnegativeNumber(value, label) {
@@ -902,10 +902,12 @@ function mealsCard() {
 }
 
 function financeTotals() {
-  const sum = (items, key) => items.reduce((total, item) => total + Number(item[key] || 0), 0);
+  // Adding decimals leaves tiny errors, so totals are kept to the exact cent.
+  const cents = (value) => Math.round(value * 100) / 100 || 0;
+  const sum = (items, key) => cents(items.reduce((total, item) => total + Number(item[key] || 0), 0));
   const { budget, debts } = state.finances;
   const actual = sum(budget.categories, "actual");
-  return { planned: sum(budget.categories, "planned"), actual, debt: sum(debts, "balance"), remaining: Number(budget.income || 0) - actual };
+  return { planned: sum(budget.categories, "planned"), actual, debt: sum(debts, "balance"), remaining: cents(Number(budget.income || 0) - actual) };
 }
 
 function moneyCard() {
