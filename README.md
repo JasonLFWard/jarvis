@@ -176,6 +176,14 @@ with a popup on the day or up to a week before; the phone's Google Calendar app
 shows it. Completing or deleting the task in Jayvis removes the event. A task
 completed in another app loses its reminder the next time Jayvis loads, but one
 rescheduled or deleted elsewhere keeps its old reminder.
+The timer icon beside an open task, or **Focus** on Today, starts a focus timer
+for it. Choose the focus and break minutes (a break of 0 turns breaks off) and
+whether to play a sound; the choices are remembered for that account in this
+browser. The countdown stays visible on every screen and in the browser tab, and
+survives a reload. When time is up, mark the task done, take a break or keep
+going. Completing the task ends its timer, and signing out ends any timer. There
+is one timer at a time. Keep Jayvis open to hear the sound; a phone may delay or
+silence it while the screen is locked.
 **Select** completes or deletes several at once. Under **Completed**, clear tasks
 one by one or with **Clear all**; clearing permanently deletes them from Google
 Tasks. Open a calendar event to edit or

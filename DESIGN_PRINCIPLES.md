@@ -80,6 +80,9 @@ choices below unless the user asks to change them.
   the Routines screen.
 - Pick dates on a month calendar and times on a round, Android-style clock, the
   same on every device. Typing into the field still works from a keyboard.
+- Let any open task start a focus timer with its own focus and break lengths. Keep
+  the countdown in view on every screen, and let the person choose what comes next
+  when time is up.
 - Always offer both manual and automatic (timed) workout sessions.
 
 ## Local testing

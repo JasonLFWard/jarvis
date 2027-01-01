@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { DriveFoodRepository, FoodRepository, applyFoodChange, validateFood } from "../src/food.js";
 import { ACCOUNT_KEY, GoogleAuthorizationError, GoogleClient, LETTERS_SCOPE, SESSION_KEY, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, parseDate, readAccount, readGoogleSession, recurringDeletionTargets, sessionFor, signInOptions, suggestTask } from "../src/google.js";
 import { importRecipe } from "../src/recipe-import.js";
+import { FOCUS_DEFAULTS, focusLeft, focusSettings, isPaused, readFocus, settleFocus, startPhase, togglePause } from "../src/focus.js";
 import { TODAY_CARDS, moveCard, readCards } from "../src/layout.js";
 import { DriveFinancesRepository, addPlanItem, emptyFinances, fiveYearPlanText, formatPlan, billStatus, isPaid, recurringBills, togglePaid, nextDueDate, parsePlan, planYear, validateFinances, billEvent, nextReminder, syncBillEvent } from "../src/finances.js";
 import { debtDue } from "../src/finances.js";
@@ -702,6 +703,31 @@ test("another tab's session is used only when valid and for the same account", (
   assert.equal(sessionFor(raw, { id: "p" }, 2000), null);
   assert.equal(sessionFor("{", { id: "p" }, 1000), null);
   assert.equal(sessionFor(null, { id: "p" }, 1000), null);
+});
+
+test("focus timers count down, pause and wait for a choice at the end", () => {
+  const start = startPhase({ listId: "l", taskId: "t" }, "focus", 25, 1000), minute = 60_000;
+  assert.equal(focusLeft(start, 1000), 25 * minute);
+  assert.equal(settleFocus(start, 1000 + 24 * minute), start);
+  const paused = togglePause(start, 1000 + 10 * minute);
+  assert.ok(isPaused(paused));
+  assert.equal(settleFocus(paused, 1000 + 99 * minute), paused);
+  const resumed = togglePause(paused, 1000 + 99 * minute);
+  assert.equal(focusLeft(resumed, 1000 + 99 * minute), 15 * minute);
+  const over = settleFocus(resumed, 1000 + 114 * minute);
+  assert.equal(over.phase, "over");
+  assert.equal(settleFocus(over, Infinity), over);
+  assert.throws(() => togglePause(over), /finished/);
+  assert.equal(settleFocus(startPhase(over, "rest", 5, 0), 5 * minute).phase, "ready");
+});
+
+test("focus settings are checked and saved timers restore safely", () => {
+  assert.deepEqual(focusSettings({ focus: "50", rest: "0", sound: false }), { focus: 50, rest: 0, sound: false });
+  for (const bad of [{ focus: "0", rest: "5" }, { focus: "1.5", rest: "5" }, { focus: "181", rest: "5" }, { focus: "25", rest: "61" }, { focus: "25", rest: "" }]) assert.throws(() => focusSettings(bad), /whole number/);
+  const session = startPhase({ listId: "l", taskId: "t" }, "focus", 25, 0), saved = JSON.stringify({ focus: 40, rest: 10, sound: false, session });
+  assert.deepEqual(readFocus(saved, 1000), { focus: 40, rest: 10, sound: false, session });
+  assert.equal(readFocus(saved, 24 * 3_600_000).session, null);
+  for (const raw of [null, "{", "3", '{"focus":-1,"session":{"phase":"focus"}}']) assert.deepEqual(readFocus(raw), { ...FOCUS_DEFAULTS, session: null });
 });
 
 test("Google sessions persist across tabs and migrate a valid legacy tab session", () => {

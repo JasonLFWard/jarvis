@@ -25,6 +25,9 @@
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="m4 20 1-4L16 5l3 3L8 19l-4 1zM13.500 7.500l3 3"/></symbol>
   <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l4 4v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7M10 20.500h4"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.500" r="7.500"/><path d="M12 9.500v4l2.500 1.500M9.500 2.500h5"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.500v13l10.500-6.500z"/></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5.500A1.500 1.500 0 0 1 5.500 4H8M16 4h2.500A1.500 1.500 0 0 1 20 5.500V8M20 16v2.500a1.500 1.500 0 0 1-1.500 1.500H16M8 20H5.500A1.500 1.500 0 0 1 4 18.500V16M8 9.500h8M8 14.500h5"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol>
@@ -63,7 +66,11 @@
     <span id="test-mode-notice" class="chip" title="Data stays in this browser, separate from Google." hidden>Test data</span>
     <button type="button" class="icon-button" id="settings-button" data-action="settings-open" aria-label="Settings" title="Settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg></button>
   </header>
-  <div id="reconnect" class="reconnect" role="status" hidden><span></span><button type="button" data-action="google-reconnect">Reconnect</button></div>
+  <div class="floating">
+    <div id="reconnect" class="float" role="status" hidden><span></span><button type="button" data-action="google-reconnect">Reconnect</button></div>
+    <div id="focus-bar" class="float focus-bar" role="region" aria-label="Focus timer" hidden></div>
+  </div>
+  <p id="focus-status" class="sr-only" role="status"></p>
   <main id="main" tabindex="-1">
     <section class="view" id="view-today" aria-labelledby="title-today" hidden>
       <header class="view-header"><h1 id="title-today">Today</h1><span class="sync" data-sync="planner" data-errors-only hidden><span role="status"></span><button type="button" class="link"></button></span><div class="view-actions" id="today-actions"></div></header>

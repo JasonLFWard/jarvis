@@ -7,6 +7,7 @@ import { DEBT_TYPES, DriveLetterStore, LocalLetterStore, applyLetter, groupDebts
 import { putReminder, readTaskEvent, reminderTime, removeReminder, taskEvent, taskEventId } from "./reminders.js";
 import { DriveFitnessRepository, applyFitnessChange, emptyFitness, validateFitness } from "./fitness.js";
 import { DEFAULT_REST_SECONDS, GuidedWorkout } from "./guided-workout.js";
+import { cancelChime, focusLeft, focusSettings, isPaused, isRunning, readFocus, ringIfLate, scheduleChime, settleFocus, startPhase, togglePause } from "./focus.js";
 import { LocalSnapshotRepository, LocalTestClient } from "./testing.js";
 import { previewRevision } from "./version.js";
 import { DrivePlannerRepository, emptyPlanner, routineEvent, validatePlanner } from "./planner.js";
@@ -45,6 +46,7 @@ const freshData = () => ({
   calendarSelecting: false, calendarSelection: new Map(), calendarDeleting: false, calendarLoadId: 0,
   view: "week", selected: today(), week: monday(today()), foodTab: "plan", financeTab: "budget",
   editor: null, openerKey: null, afterEditor: null,
+  focus: null, focusKey: null, focusArmed: false,
 });
 const state = freshData();
 
@@ -193,6 +195,9 @@ function disconnectGoogle(clearSession = true) {
     localStorage.removeItem(SESSION_KEY);
   }
   sessionStorage.removeItem(SESSION_KEY);
+  if (clearSession && state.focus?.session) localStorage.setItem(state.focusKey, JSON.stringify({ ...state.focus, session: null }));
+  cancelChime();
+  $("#focus-bar").hidden = true;
   Object.assign(state, freshData());
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   $("#toasts").replaceChildren();
@@ -295,7 +300,10 @@ async function initializeData(client) {
   state.layoutKey = state.testing ? "jarvis-local-test-today" : `jarvis-today-${id}`;
   localStorage.removeItem(state.testing ? "jarvis-local-test-layout" : `jarvis-layout-${id}`);
   state.cards = readCards(localStorage.getItem(state.layoutKey));
+  state.focusKey = state.testing ? "jarvis-local-test-focus" : `jayvis-focus-${id}`;
+  state.focus = readFocus(localStorage.getItem(state.focusKey));
   renderToday();
+  renderFocus();
   const guarded = async (store, work) => {
     try { await work(); } catch (error) { if (state.google === client) backgroundFail(store, error); }
   };
@@ -787,6 +795,7 @@ function showView() {
   }
   $(".nav-more").classList.toggle("active", ["routines", "finances", "fitness"].includes(id));
   document.title = `${VIEWS[id]} · Jayvis`;
+  focusTick();
   window.scrollTo(0, 0);
 }
 
@@ -824,13 +833,15 @@ function focusCard() {
   const chosen = todaysPriorities();
   const firstOpen = chosen.find((ref) => { const { task } = findTask(ref); return task && task.status !== "completed"; });
   const suggestion = suggestTask(state.lists);
-  const ref = firstOpen || (suggestion && { listId: suggestion.listId, taskId: suggestion.taskId });
+  const focused = state.focus?.session && findTask(state.focus.session).task ? state.focus.session : null;
+  const ref = focused || firstOpen || (suggestion && { listId: suggestion.listId, taskId: suggestion.taskId });
   const { list, task } = ref ? findTask(ref) : {};
   const cleared = chosen.length && !firstOpen;
   const now = task
-    ? `<p class="eyebrow">${firstOpen ? "Now" : cleared ? "Top three done. Next up" : "Next up"}</p>
+    ? `<p class="eyebrow">${focused || firstOpen ? "Now" : cleared ? "Top three done. Next up" : "Next up"}</p>
       <h2 class="focus-title">${esc(task.title || "Untitled task")}</h2><p class="meta">${taskMeta(list, task)}</p>
-      <button type="button" class="primary large" data-action="task-toggle" data-list="${esc(ref.listId)}" data-id="${esc(ref.taskId)}" data-key="focus-done">${icon("check")}Done</button>`
+      <div class="focus-actions"><button type="button" class="primary large" data-action="task-toggle" data-list="${esc(ref.listId)}" data-id="${esc(ref.taskId)}" data-key="focus-done">${icon("check")}Done</button>
+        <button type="button" class="large" data-action="focus-open" data-list="${esc(ref.listId)}" data-id="${esc(ref.taskId)}" data-key="focus-start">${icon("timer")}Focus</button></div>`
     : `<p class="eyebrow">Now</p><h2 class="focus-title">All clear</h2><p class="meta">No open tasks.</p><a class="button" href="#tasks">Add a task</a>`;
   const rows = chosen.map((item, index) => {
     const found = findTask(item), done = found.task?.status === "completed", title = found.task?.title || "Unavailable task";
@@ -976,7 +987,7 @@ function taskRow(list, task, group, selecting = state.taskSelecting) {
   }
   return `<li class="row${done ? " done" : ""}">${check(done, `Complete ${title}`, { action: "task-toggle", ...ids, key: `task:${task.id}` })}
     <button type="button" class="row-open" data-action="task-edit" data-list="${esc(list.id)}" data-id="${esc(task.id)}" data-key="task-open:${esc(task.id)}"><span class="row-main">${esc(title)}</span><span class="meta">${taskMeta(list, task, group)}</span></button>
-    ${done ? iconButton("close", `Clear ${title}`, { action: "task-clear", ...ids, key: `task-clear:${task.id}` }) : ""}</li>`;
+    ${done ? iconButton("close", `Clear ${title}`, { action: "task-clear", ...ids, key: `task-clear:${task.id}` }) : iconButton("timer", `Focus on ${title}`, { action: "focus-open", ...ids, key: `task-focus:${task.id}` })}</li>`;
 }
 
 function renderTasks() {
@@ -1007,6 +1018,102 @@ function renderTasks() {
     ${groups || '<p class="empty">All clear.</p>'}
     ${done.length ? `<details class="fold" data-keep="tasks-done"><summary data-key="tasks-done"><span class="row-main">Completed</span><span class="meta">${done.length}</span></summary>${state.taskSelecting ? "" : `<button type="button" class="row-add" data-action="tasks-clear" data-key="tasks-clear">${icon("close")}Clear all</button>`}<ul class="rows">${done.map(({ list, task }) => taskRow(list, task, "none")).join("")}</ul></details>` : ""}`);
 }
+
+// ---------- Focus timer ----------
+
+const focusTitle = (session) => findTask(session).task?.title || "Your task";
+const FOCUS_TEXT = { focus: "Focus", rest: "Break", over: "Time's up", ready: "Break's over" };
+const focusClock = (session) => isRunning(session) ? workoutTime(focusLeft(session), true) : FOCUS_TEXT[session.phase];
+
+function openFocus(listId, taskId) {
+  if (!state.focus) throw new Error("The timer is not ready. Try again.");
+  const { session } = state.focus;
+  if (session?.listId === listId && session.taskId === taskId) { openFocusTimer(); return; }
+  const { task } = findTask({ listId, taskId });
+  if (!task || task.status === "completed") throw new Error("Choose an open task.");
+  const { focus, rest, sound } = state.focus;
+  openEditor("focus-setup", task.title || "Untitled task", `<form data-form="focus-start" data-list="${esc(listId)}" data-id="${esc(taskId)}">
+    <div class="pair"><label>Focus minutes <input name="focus" type="number" inputmode="numeric" min="1" max="180" step="1" value="${focus}" required></label>
+      <label>Break minutes <input name="rest" type="number" inputmode="numeric" min="0" max="60" step="1" value="${rest}" required></label></div>
+    <label class="inline"><input type="checkbox" name="sound"${sound ? " checked" : ""}> Play a sound when time is up</label>
+    ${session ? `<p class="hint">This ends the timer for "${esc(focusTitle(session))}".</p>` : ""}
+    ${actions(saveButton("Start", "timer"))}</form>`);
+}
+
+function focusMarkup(session) {
+  const button = (action, label, main = false, name = "") => `<button type="button"${main ? ' class="primary large"' : ""} data-action="${action}" data-key="${action}">${name ? icon(name) : ""}${label}</button>`;
+  const { rest } = state.focus, pause = button("focus-pause", isPaused(session) ? "Resume" : "Pause");
+  const choices = {
+    focus: [button("focus-done", "Task done", true, "check"), pause],
+    over: [button("focus-done", "Task done", true, "check"), rest ? button("focus-rest", `Take a ${rest}-minute break`) : "", button("focus-again", "Keep going")],
+    rest: [button("focus-again", "Back to work", true), pause],
+    ready: [button("focus-again", "Back to work", true), button("focus-done", "Task done")],
+  }[session.phase];
+  return `<div class="session ${session.phase}"><p class="meta">${isRunning(session) ? `${FOCUS_TEXT[session.phase]}${isPaused(session) ? ", paused" : ""}` : plural(session.length / 60_000, "minute")}</p>
+    ${isRunning(session) ? '<p class="timer" role="timer" aria-label="Time remaining" data-focus-clock></p>' : `<h3>${FOCUS_TEXT[session.phase]}</h3>`}
+    ${choices.join("")}${button("focus-stop", "End timer")}</div>`;
+}
+
+function openFocusTimer() {
+  const { session } = state.focus;
+  openEditor("focus", focusTitle(session), focusMarkup(session));
+  focusTick();
+}
+
+function renderFocus() {
+  const session = state.focus?.session, element = $("#focus-bar");
+  element.hidden = !session;
+  if (!session) {
+    if (editorOpen("focus")) $("#editor-dialog").close();
+    return;
+  }
+  element.classList.toggle("over", !isRunning(session));
+  renderInto(element, `<button type="button" class="row-open" data-action="focus-view" data-key="focus-view"><span class="row-main">${esc(focusTitle(session))}</span>${session.phase === "rest" ? '<span class="chip">Break</span>' : ""}<span data-focus-clock></span></button>
+    ${isRunning(session) ? iconButton(isPaused(session) ? "play" : "pause", isPaused(session) ? "Resume timer" : "Pause timer", { action: "focus-pause", key: "focus-bar-pause" }) : ""}`);
+  if (editorOpen("focus")) renderInto($("#editor-body"), focusMarkup(session));
+  focusTick();
+}
+
+// "silent" is for changes made in another tab, which plays the sound itself.
+function setFocus(session, { silent = false } = {}) {
+  state.focus = { ...state.focus, session };
+  state.focusArmed = silent;
+  cancelChime();
+  if (!silent) localStorage.setItem(state.focusKey, JSON.stringify(state.focus));
+  if (!session) document.title = `${$(".view:not([hidden]) h1").textContent} · Jayvis`;
+  renderFocus();
+  renderToday();
+}
+
+function focusTick() {
+  const session = state.focus?.session;
+  if (!session) return;
+  if (state.googleReady && !state.taskBusy.size) {
+    const { task } = findTask(session);
+    if (!task || task.status === "completed") { setFocus(null); return; }
+  }
+  const next = settleFocus(session);
+  if (next !== session) {
+    ringIfLate();
+    state.focus = { ...state.focus, session: next };
+    localStorage.setItem(state.focusKey, JSON.stringify(state.focus));
+    $("#focus-status").textContent = `${FOCUS_TEXT[next.phase]}: ${focusTitle(next)}`;
+    renderFocus();
+    return;
+  }
+  // Browsers allow sound only after the person has used the page, which a reload resets.
+  if (!state.focusArmed && state.focus.sound && isRunning(session) && !isPaused(session) && navigator.userActivation?.hasBeenActive !== false) {
+    state.focusArmed = true;
+    scheduleChime(focusLeft(session));
+  }
+  const text = focusClock(session);
+  for (const element of document.querySelectorAll("[data-focus-clock]")) if (element.textContent !== text) element.textContent = text;
+  const name = $("#focus-bar .row-main"), title = focusTitle(session);
+  if (name.textContent !== title) name.textContent = title;
+  document.title = `${text} · ${title}`;
+}
+
+const nextPhase = (phase, minutes) => { if (state.focus?.session) setFocus(startPhase(state.focus.session, phase, minutes)); };
 
 function reminderFields(reminder) {
   const choices = !reminder || REMINDER_DAYS.some(([days]) => days === reminder.days) ? REMINDER_DAYS : [...REMINDER_DAYS, [reminder.days, `${reminder.days} days before`]];
@@ -1881,6 +1988,13 @@ function saveFitnessForm(form, values) {
 }
 
 const forms = {
+  "focus-start": (form, values) => {
+    const settings = focusSettings({ ...values, sound: values.sound === "on" });
+    const { list, id } = form.dataset;
+    state.focus = { ...state.focus, ...settings };
+    setFocus(startPhase({ listId: list, taskId: id }, "focus", settings.focus));
+    openFocusTimer();
+  },
   "fitness-session-start": (form, values) => {
     state.guidedWorkout = new GuidedWorkout(fitnessItems(form.dataset.workout).workout, values.mode, Date.now(),
       { setSeconds: values.mode === "timed" ? Number(values.setSeconds) : null });
@@ -2272,6 +2386,21 @@ const handlers = {
     if (!task) throw new Error("This task is no longer available. Remove it from your top three.");
     return setTaskDone(list, id, task.status !== "completed");
   },
+  "focus-open": ({ list, id }) => openFocus(list, id),
+  "focus-view": () => state.focus?.session && openFocusTimer(),
+  "focus-pause": () => state.focus?.session && setFocus(togglePause(state.focus.session)),
+  "focus-rest": () => nextPhase("rest", state.focus.rest),
+  "focus-again": () => nextPhase("focus", state.focus.focus),
+  "focus-stop": () => {
+    const session = state.focus?.session;
+    if (!session) return;
+    setFocus(null);
+    toast("Timer ended", { undo: () => { if (state.focus && !state.focus.session) setFocus(session); } });
+  },
+  "focus-done": () => {
+    const { listId, taskId } = state.focus?.session ?? {};
+    return taskId && setTaskDone(listId, taskId, true);
+  },
   "task-edit": ({ list, id }) => openTask(list, id),
   "task-delete": async ({ list, id }) => {
     const { task } = findTask({ listId: list, taskId: id });
@@ -2606,6 +2735,13 @@ window.addEventListener("storage", (event) => {
     (dirty ? " Unsaved form changes were discarded." : "") +
     (calendarInterrupted ? " Calendar deletion may be incomplete; check the calendar before retrying." : ""), true);
 });
+
+window.addEventListener("storage", (event) => {
+  if (event.storageArea !== localStorage || !state.focusKey || event.key !== state.focusKey) return;
+  state.focus = readFocus(event.newValue);
+  setFocus(state.focus.session, { silent: true });
+});
+setInterval(focusTick, 250);
 
 // ---------- Background refresh ----------
 
