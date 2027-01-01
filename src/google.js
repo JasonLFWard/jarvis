@@ -5,9 +5,11 @@ export const SCOPES = [
   "https://www.googleapis.com/auth/calendar.events",
   "https://www.googleapis.com/auth/drive.appdata",
 ];
-// Only files Jarvis creates. Optional, so declining it doesn't block the rest of the app.
+// Only files Jayvis creates. Optional, so declining it doesn't block the rest of the app.
 export const LETTERS_SCOPE = "https://www.googleapis.com/auth/drive.file";
 export const CLIENT_ID = "284927355025-7pf92g6l93tksoehmkrjdhedd1k5ug6r.apps.googleusercontent.com";
+// The app was called Jarvis. Stored "jarvis" names (browser keys, Drive files, event and folder tags) stay as they are:
+// renaming them would lose track of existing data.
 export const SESSION_KEY = "jarvis-google-session";
 // The last account used on this device, so reconnecting can skip the account chooser.
 export const ACCOUNT_KEY = "jarvis-google-account";

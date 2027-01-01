@@ -110,7 +110,7 @@ export function billEvent(item, now, timeZone) {
   return {
     ...reminderEvent({
       summary: item.autopay ? `${item.name} comes out` : `Pay ${item.name}`,
-      description: "Bill reminder from Jarvis. Change it under Finances.",
+      description: "Bill reminder from Jayvis. Change it under Finances.",
       day: localDate(due), time: item.reminder.time, days: item.reminder.days,
     }, timeZone),
     recurrence: [`RRULE:FREQ=MONTHLY;BYMONTHDAY=${days}`],
@@ -218,7 +218,7 @@ export class DriveFinancesRepository {
     const result = await this.client.request(`https://www.googleapis.com/drive/v3/files?${params}`);
     if (!Array.isArray(result.files)) throw new Error("Google Drive returned an invalid finances file list.");
     if (result.nextPageToken || result.files.length > 1) {
-      throw new Error("Multiple Jarvis finances files exist in Google Drive. Sync stopped to protect your data.");
+      throw new Error("Multiple Jayvis finances files exist in Google Drive. Sync stopped to protect your data.");
     }
     if (!result.files.length) return { data: emptyFinances(), sha: null, id: null };
     const { id, version } = result.files[0];
@@ -252,7 +252,7 @@ export class DriveFinancesRepository {
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: content,
       });
     } else {
-      const boundary = `jarvis-${crypto.randomUUID()}`;
+      const boundary = `jayvis-${crypto.randomUUID()}`;
       const metadata = JSON.stringify({ name: "jarvis-finances-data.json", parents: ["appDataFolder"], mimeType: "application/json" });
       const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${content}\r\n--${boundary}--\r\n`;
       response = await this.client.request("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,version", {

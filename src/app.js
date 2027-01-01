@@ -205,7 +205,7 @@ function disconnectGoogle(clearSession = true) {
   $("#dashboard").hidden = true;
   $("#login").hidden = false;
   renderLogin();
-  document.title = "Jarvis";
+  document.title = "Jayvis";
 }
 
 function renderLogin() {
@@ -786,7 +786,7 @@ function showView() {
     else link.removeAttribute("aria-current");
   }
   $(".nav-more").classList.toggle("active", ["routines", "finances", "fitness"].includes(id));
-  document.title = `${VIEWS[id]} · Jarvis`;
+  document.title = `${VIEWS[id]} · Jayvis`;
   window.scrollTo(0, 0);
 }
 
@@ -1299,7 +1299,7 @@ function attributionMarkup(credit) {
   if (!credit) return "";
   const link = (url, name) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>`;
   return `<p class="hint">Source: ${link(credit.url, credit.credit)} (${link(credit.revisionUrl, "revision")}, ${link(credit.historyUrl, "history")}). ${link(credit.licenseUrl, credit.license)}.
-    ${esc(credit.changes)}${credit.machineTranslated ? " Machine-translated." : ""} The recipe may have been edited in Jarvis.</p>`;
+    ${esc(credit.changes)}${credit.machineTranslated ? " Machine-translated." : ""} The recipe may have been edited in Jayvis.</p>`;
 }
 
 function findRecipe(id) {
@@ -2022,7 +2022,7 @@ function exportPending(store) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(state[pending].data, null, 2)], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `jarvis-pending-${prefix}.json`;
+  link.download = `jayvis-pending-${prefix}.json`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

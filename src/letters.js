@@ -122,12 +122,12 @@ export class DriveLetterStore {
   async request(url, options) {
     try { return await this.client.request(url, options); } catch (error) {
       if (error.status !== 403) throw error;
-      throw Object.assign(new Error("Google Drive refused access to letters. Sign out, then sign in again and allow Jarvis to save files it creates in Drive."), { status: 403 });
+      throw Object.assign(new Error("Google Drive refused access to letters. Sign out, then sign in again and allow Jayvis to save files it creates in Drive."), { status: 403 });
     }
   }
 
   async upload(metadata, file, query = "") {
-    const boundary = `jarvis-${crypto.randomUUID()}`;
+    const boundary = `jayvis-${crypto.randomUUID()}`;
     const body = new Blob([`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${file.type}\r\n\r\n`, file, `\r\n--${boundary}--\r\n`]);
     const result = await this.request(UPLOAD + query, { method: "POST", headers: { "Content-Type": `multipart/related; boundary=${boundary}` }, body, timeout: 120000 });
     if (typeof result?.id !== "string") throw new Error("Google Drive did not confirm the upload.");
@@ -136,7 +136,7 @@ export class DriveLetterStore {
 
   // Drive reads the text while converting the scan to a temporary Google Doc.
   async read(file) {
-    const id = await this.upload({ name: "Jarvis temporary letter text", mimeType: "application/vnd.google-apps.document" }, file, "&ocrLanguage=en");
+    const id = await this.upload({ name: "Jayvis temporary letter text", mimeType: "application/vnd.google-apps.document" }, file, "&ocrLanguage=en");
     const url = `${FILES}/${encodeURIComponent(id)}`;
     try {
       return await this.request(`${url}/export?mimeType=text%2Fplain`, { as: "text", timeout: 60000 });
@@ -152,7 +152,7 @@ export class DriveLetterStore {
     const params = new URLSearchParams({ q: "appProperties has { key='jarvis' and value='letters' } and trashed = false", fields: "files(id)", pageSize: "1" });
     const found = (await this.request(`${FILES}?${params}`)).files?.[0]?.id;
     return found ?? (await this.request(`${FILES}?fields=id`, { method: "POST", body: JSON.stringify({
-      name: "Jarvis letters", mimeType: "application/vnd.google-apps.folder", appProperties: { jarvis: "letters" },
+      name: "Jayvis letters", mimeType: "application/vnd.google-apps.folder", appProperties: { jarvis: "letters" },
     }) })).id;
   }
 

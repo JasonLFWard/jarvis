@@ -624,7 +624,7 @@ test("Drive uploads keep their content type through the Google client", async ()
 
 test("Drive sync refuses duplicate files and stale item edits", async () => {
   const duplicate = new DriveFoodRepository({ request: async () => ({ files: [{ id: "1" }, { id: "2" }] }) });
-  await assert.rejects(duplicate.read(), /Multiple Jarvis food files/);
+  await assert.rejects(duplicate.read(), /Multiple Jayvis food files/);
   const drive = driveMock();
   const repo = new DriveFoodRepository(drive.client);
   await repo.change({ type: "recipe-add", recipe });

@@ -33,7 +33,7 @@ export const taskEventId = (taskId) => `task${[...new TextEncoder().encode(taskI
 
 export function taskEvent(title, { day, time, days }, timeZone) {
   return {
-    ...reminderEvent({ summary: title, description: "Task reminder from Jarvis. Change it under Tasks.", day, time, days }, timeZone),
+    ...reminderEvent({ summary: title, description: "Task reminder from Jayvis. Change it under Tasks.", day, time, days }, timeZone),
     extendedProperties: { private: { jarvis: "task" } },
   };
 }

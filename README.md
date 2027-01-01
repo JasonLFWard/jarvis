@@ -1,6 +1,6 @@
-# Jarvis
+# Jayvis
 
-Jarvis is a browser-only dashboard designed for GitHub Pages. It connects to
+Jayvis is a browser-only dashboard designed for GitHub Pages. It connects to
 Google Tasks and the primary Google Calendar, and stores recipes, weekly meals,
 and shopping items in each user's private Google Drive app-data folder. Recipes
 can be entered manually or imported from supported links.
@@ -69,7 +69,7 @@ or something failed. Refresh and conflict-recovery actions are under
 
    ```powershell
    $repo = (Get-Location).Path
-   $preview = Join-Path $env:TEMP ("jarvis-preview-" + [guid]::NewGuid().ToString("N"))
+   $preview = Join-Path $env:TEMP ("jayvis-preview-" + [guid]::NewGuid().ToString("N"))
    New-Item -ItemType Directory -Path $preview
    Write-Host "Preview folder: $preview"
    Copy-Item -Path .\index.html, .\style.css -Destination $preview
@@ -97,7 +97,7 @@ or something failed. Refresh and conflict-recovery actions are under
 5. Press **Ctrl+C** in PowerShell to stop the server. Return to the repository
    with `Set-Location $repo`. Preview files are copies: after making changes,
    repeat step 3 to create a fresh preview. You can delete the printed
-   `jarvis-preview-...` temporary folder when finished. Before pushing, review
+   `jayvis-preview-...` temporary folder when finished. Before pushing, review
    `git status --short` and `git diff`, and make sure no secrets or local food
    data are included.
 
@@ -134,20 +134,20 @@ server after publication.
    Google Tasks API, Google Calendar API, and Google Drive API.
 2. Configure the OAuth consent screen and declare the Tasks, Calendar events,
    `drive.appdata`, and `drive.file` scopes. The last is only for debt letters;
-   the rest of Jarvis works without it. For an external app in testing, add each
+   the rest of Jayvis works without it. For an external app in testing, add each
    Google account as a test user.
 3. Configure the OAuth **Web application** client used in `src/google.js`.
    Add the Pages site's origin, such as `https://USERNAME.github.io`, under
    **Authorized JavaScript origins**. The origin does not include the
    repository path. If hosting your own copy, replace `CLIENT_ID` with your
    own Web client ID.
-4. Open Jarvis, select **Continue with Google**, and grant the requested
+4. Open Jayvis, select **Continue with Google**, and grant the requested
    permissions.
 
 The client ID is public; do not upload a client secret. Google access tokens
 are stored in this browser's local storage so reopening the app or using
 another tab can restore the session until the token expires. Google tokens are
-short-lived, lasting about an hour. Jarvis then keeps the page and any open form
+short-lived, lasting about an hour. Jayvis then keeps the page and any open form
 in place and shows **Reconnect**. One tap usually renews access without choosing
 an account; the browser must allow pop-ups. The account's ID and email address
 are remembered in this browser until you sign out. While the app's publishing
@@ -155,7 +155,7 @@ status is **Testing** in Google Cloud, Google asks for approval again every seve
 days. Scripts and extensions with access to
 the page may access the token, and anyone using this browser profile may access
 the account while it remains valid. Use a trusted browser and sign out on shared
-devices. Sign out clears the stored token, the remembered account, and Jarvis's displayed data in open
+devices. Sign out clears the stored token, the remembered account, and Jayvis's displayed data in open
 tabs, but does not sign you out of Google or revoke the app's permissions.
 Reconnecting in one tab also reconnects other tabs using the same account. If
 another tab signs out or changes accounts, reload to connect to that session;
@@ -173,8 +173,8 @@ drag-and-resize homepage layout. The theme defaults to dark.
 Checking a task completes it, with **Undo**. Open a task to edit or delete it.
 With a date set, **Phone reminder** adds an event to the primary Google Calendar
 with a popup on the day or up to a week before; the phone's Google Calendar app
-shows it. Completing or deleting the task in Jarvis removes the event. A task
-completed in another app loses its reminder the next time Jarvis loads, but one
+shows it. Completing or deleting the task in Jayvis removes the event. A task
+completed in another app loses its reminder the next time Jayvis loads, but one
 rescheduled or deleted elsewhere keeps its old reminder.
 **Select** completes or deletes several at once. Under **Completed**, clear tasks
 one by one or with **Clear all**; clearing permanently deletes them from Google
@@ -212,7 +212,7 @@ only to recurring events, even when non-recurring events are selected. The
 selection persists while navigating dates but clears on reload or sign-out. Deleting
 an entire series removes its past and future occurrences, including edited
 occurrences; it does not delete the routine template. This also works for other
-recurring events, not just routines exported by Jarvis. Local testing mode simulates weekly
+recurring events, not just routines exported by Jayvis. Local testing mode simulates weekly
 occurrences using the device's current time zone; it is not a full Calendar
 simulation.
 
@@ -250,15 +250,15 @@ the day or up to a week before, at the chosen time. The phone's Google Calendar
 app shows the notification, so it must be signed in to the same account with
 notifications allowed. Editing, turning off, or deleting the reminder or its
 category updates that event; editing the event in Google Calendar does not
-change Jarvis. Local testing mode sends no notifications. 
+change Jayvis. Local testing mode sends no notifications. 
 
 Under **Total debt**, **Add letters** takes photos or PDFs of debt letters, one
 file per letter and up to 5 MB each. On a phone, scan with the Google Drive app
 and then choose Drive in the file picker. Google Drive reads the text through a
-temporary document that Jarvis deletes straight away, and Jarvis suggests the
+temporary document that Jayvis deletes straight away, and Jayvis suggests the
 company, type, last four account digits, amounts, and dates. Check them before
 saving: suggestions can be wrong. Google recommends clear, upright scans of 2 MB
-or less. Saved scans go to a **Jarvis letters** folder in your Drive; your original
+or less. Saved scans go to a **Jayvis letters** folder in your Drive; your original
 scan is not changed. Each letter belongs to one debt, and only the newest letter
 sets its balance, so repeat letters are not added twice. Open a debt to see or
 delete its letters; deleted scans move to the Drive trash. People who signed in

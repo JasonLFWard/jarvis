@@ -1,6 +1,6 @@
 # Design principles
 
-These preferences guide future changes to Jarvis. Preserve explicit user
+These preferences guide future changes to Jayvis. Preserve explicit user
 choices below unless the user asks to change them.
 
 ## Purpose and interaction
@@ -87,3 +87,6 @@ choices below unless the user asks to change them.
 - Keep a localhost-only testing mode that bypasses Google without affecting
   real data, a visible version identifier, and the single-script local test
   workflow. Do not expose private repository files through a preview server.
+- Keep the hidden `jarvis` names used to store data (browser keys, Drive files, and
+  event and folder tags). They predate the rename, and changing them loses track of
+  existing data.

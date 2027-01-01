@@ -51,7 +51,7 @@ try {
     $listener.Stop()
   }
 
-  $preview = Join-Path ([System.IO.Path]::GetTempPath()) ("jarvis-preview-" + [guid]::NewGuid().ToString("N"))
+  $preview = Join-Path ([System.IO.Path]::GetTempPath()) ("jayvis-preview-" + [guid]::NewGuid().ToString("N"))
   New-Item -ItemType Directory -Path $preview | Out-Null
   $previewCreated = $true
   Copy-Item -LiteralPath ".\index.html", ".\style.css" -Destination $preview

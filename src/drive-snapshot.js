@@ -17,7 +17,7 @@ export class DriveSnapshotRepository {
     const result = await this.client.request(`https://www.googleapis.com/drive/v3/files?${params}`);
     if (!Array.isArray(result.files)) throw new Error("Google Drive returned an invalid file list.");
     if (result.nextPageToken || result.files.length > 1) {
-      throw new Error(`Multiple Jarvis ${this.label.toLowerCase()} files exist in Google Drive. Sync stopped to protect your data.`);
+      throw new Error(`Multiple Jayvis ${this.label.toLowerCase()} files exist in Google Drive. Sync stopped to protect your data.`);
     }
     if (!result.files.length) return { data: this.empty(), sha: null, id: null };
     const { id, version } = result.files[0];
@@ -48,7 +48,7 @@ export class DriveSnapshotRepository {
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: content,
       });
     } else {
-      const boundary = `jarvis-${crypto.randomUUID()}`;
+      const boundary = `jayvis-${crypto.randomUUID()}`;
       const metadata = JSON.stringify({ name: this.filename, parents: ["appDataFolder"], mimeType: "application/json" });
       const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${content}\r\n--${boundary}--\r\n`;
       response = await this.client.request("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,version", {
