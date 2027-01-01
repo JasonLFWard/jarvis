@@ -251,6 +251,10 @@ stay under **Budget**. Tick the checkbox beside an item or debt once it is paid
 this month. Checkboxes clear when a new calendar month starts, and a bill you pay
 yourself shows as overdue if its day passes unticked. Ticking does not change the
 actual amount, debt balance, or phone reminder.
+Use **One-time bills** for anything that doesn't repeat, including past-due bills.
+The due date is optional, and unpaid bills show as past due once it has passed.
+Ticking one moves it to **Paid**, where it stays until you untick or delete it.
+One-time bills are not counted in the budget, remaining money, or debt totals.
 A budget category can have a day of the month and either **I pay it** or **Comes
 out automatically**; the list shows the next date. With a day set, **Phone
 reminder** adds a monthly event to the primary Google Calendar with a popup on

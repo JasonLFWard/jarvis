@@ -94,6 +94,15 @@ export function recurringBills(finances) {
   return finances.budget.categories.filter((item) => item.dueDay).sort((a, b) => a.dueDay - b.dueDay);
 }
 
+// One-time bills stay unpaid until ticked; "paid" holds the day that happened. Soonest due first, undated last.
+export function oneTimeBills(finances) {
+  const bills = finances.bills ?? [];
+  return {
+    open: bills.filter((bill) => !bill.paid).sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999")),
+    paid: bills.filter((bill) => bill.paid).sort((a, b) => b.paid.localeCompare(a.paid)),
+  };
+}
+
 // The next time a bill's reminder will go off, and the due date it is for.
 export function nextReminder({ dueDay, reminder }, now) {
   const [hour, minute] = reminder.time.split(":").map(Number);
@@ -180,6 +189,16 @@ export function validateFinances(value) {
       throw new Error("Finances data contains an invalid budget category.");
     }
     categoryIds.add(category.id);
+  }
+
+  if (value.bills !== undefined && !Array.isArray(value.bills)) throw new Error("Finances data contains an invalid bill.");
+  const billIds = new Set();
+  for (const bill of value.bills ?? []) {
+    if (!bill || !text(bill.id, 100, true) || billIds.has(bill.id) || !text(bill.name, 100, true) || !nonnegativeNumber(bill.amount) ||
+        (bill.dueDate !== undefined && !validDay(bill.dueDate)) || (bill.paid !== undefined && !validDay(bill.paid))) {
+      throw new Error("Finances data contains an invalid bill.");
+    }
+    billIds.add(bill.id);
   }
 
   const debtIds = new Set();

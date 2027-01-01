@@ -2,7 +2,7 @@ import { DriveFoodRepository, applyFoodChange, emptyFood, validateFood, validUrl
 import { ABOUT, ACCOUNT_KEY, CLIENT_ID, GoogleAuthorizationError, GoogleClient, LETTERS_SCOPE, SCOPES, SESSION_KEY, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, monday, parseDate, readAccount, readGoogleSession, recurringDeletionTargets, suggestTask, sessionFor, signInOptions } from "./google.js";
 import { importRecipe } from "./recipe-import.js";
 import { TODAY_CARDS, moveCard, readCards } from "./layout.js";
-import { DriveFinancesRepository, addPlanItem, billStatus, debtDue, emptyFinances, fiveYearPlanText, formatPlan, isPaid, nextReminder, parsePlan, planYear, recurringBills, syncBillEvent, togglePaid, validateFinances } from "./finances.js";
+import { DriveFinancesRepository, addPlanItem, billStatus, debtDue, emptyFinances, fiveYearPlanText, formatPlan, isPaid, nextReminder, oneTimeBills, parsePlan, planYear, recurringBills, syncBillEvent, togglePaid, validateFinances } from "./finances.js";
 import { DEBT_TYPES, DriveLetterStore, LocalLetterStore, applyLetter, groupDebts, prepareScan, readLetter } from "./letters.js";
 import { putReminder, readTaskEvent, reminderTime, removeReminder, taskEvent, taskEventId } from "./reminders.js";
 import { DriveFitnessRepository, applyFitnessChange, emptyFitness, validateFitness } from "./fitness.js";
@@ -1468,17 +1468,40 @@ function renderFinances() {
     : groups.map(({ type, items, total }) => `<li class="group-row"><span>${type}</span><span>${esc(money(total))}</span></li>${debtRows(items)}`).join("");
   const isBudget = state.financeTab === "budget";
   const unpaid = bills.filter((item) => !isPaid(item, now));
-  const billsCard = `<section class="card"><header class="card-header"><h2>Recurring bills</h2>${iconButton("plus", "Add bill", { action: "finance-bill-add", key: "bill-add" })}</header>
+  const billsCard = `<section class="card"><header class="card-header"><h2>Recurring bills</h2>${iconButton("plus", "Add recurring bill", { action: "finance-bill-add", key: "bill-add" })}</header>
       ${bills.length ? `<p class="meta">${unpaid.length ? `${bills.length - unpaid.length} of ${bills.length} paid · ${esc(money(unpaid.reduce((total, item) => total + item.planned, 0)))} to go` : "All paid this month"}</p><ul class="rows">${categoryRows(bills)}</ul>` : '<p class="empty">No bills yet.</p>'}</section>`;
   renderInto($("#finances-content"), `<div class="stats"><div class="stat lead"><span class="meta">Left this month</span><strong${remaining < 0 ? ' class="late"' : ""}>${esc(money(remaining))}</strong></div>
       ${stat("finance-income", "income", "Income", money(finances.budget.income))}
       ${stat("finance-tab", "budget", "Budget vs actual", `${money(planned)} / ${money(actual)}`, isBudget)}
       ${stat("finance-tab", "debt", "Total debt", money(debt), !isBudget)}</div>
-    ${isBudget ? billsCard : ""}
+    ${isBudget ? billsCard + oneTimeCard(now) : ""}
     <section class="card"><header class="card-header"><h2>${isBudget ? "Budget" : "Debts"}</h2><div class="header-actions">${isBudget ? "" : `<button type="button" data-action="letters-add" data-key="letters-add">${icon("scan")}Add letters</button>`}${iconButton("plus", isBudget ? "Add category" : "Add debt", { action: isBudget ? "finance-category-add" : "finance-debt-add", key: "finance-add" })}</div></header>
       ${isBudget ? others.length ? `<ul class="rows">${categoryRows(others)}</ul>` : `<p class="empty">No ${bills.length ? "other " : ""}categories yet.</p>` : debts ? `<ul class="rows">${debts}</ul>` : '<p class="empty">No debts tracked.</p>'}</section>
     ${planCard()}`);
   renderToday();
+}
+
+function oneTimeCard(now) {
+  const { open, paid } = oneTimeBills(state.finances), day = localDate(now);
+  const late = (bill) => !bill.paid && bill.dueDate < day;
+  const total = (items) => esc(money(items.reduce((sum, bill) => sum + bill.amount, 0)));
+  const when = (bill) => bill.paid ? `Paid ${esc(shortDate(parseDate(bill.paid)))}`
+    : bill.dueDate ? `${late(bill) ? "Past due," : "Due"} ${bill.dueDate === day ? "today" : esc(shortDate(parseDate(bill.dueDate)))}` : "No due date";
+  const rows = (items) => `<ul class="rows">${items.map((bill) => `<li class="row${bill.paid ? " paid" : ""}">${check(bill.paid, `Paid ${bill.name}`, { action: "finance-onetime-paid", id: bill.id, key: `onetime-paid:${bill.id}` })}<button type="button" class="pick" data-action="finance-onetime-edit" data-id="${esc(bill.id)}" data-key="onetime:${esc(bill.id)}">
+    <span class="row-main">${esc(bill.name)}<span class="meta${late(bill) ? " late" : ""}">${when(bill)}</span></span><span class="amount">${esc(money(bill.amount))}</span></button></li>`).join("")}</ul>`;
+  const overdue = open.filter(late);
+  return `<section class="card"><header class="card-header"><h2>One-time bills</h2>${iconButton("plus", "Add one-time bill", { action: "finance-onetime-add", key: "onetime-add" })}</header>
+    ${open.length ? `<p class="meta">${total(open)} to pay${overdue.length ? ` · <span class="late">${total(overdue)} past due</span>` : ""}</p>${rows(open)}` : `<p class="empty">${paid.length ? "All paid." : "No one-time or past-due bills."}</p>`}
+    ${paid.length ? `<details class="fold" data-keep="onetime-done"><summary data-key="onetime-done"><span class="row-main">Paid</span><span class="meta">${paid.length}</span></summary>${rows(paid)}</details>` : ""}</section>`;
+}
+
+function openOneTimeBill(id = "") {
+  if (!state.finances) throw new Error("Finances are not ready. Refresh and try again.");
+  const bill = state.finances.bills?.find((entry) => entry.id === id);
+  if (id && !bill) throw new Error("That bill was not found. Refresh finances.");
+  openEditor("finances", bill ? "Edit one-time bill" : "New one-time bill", `<form data-form="finance-onetime" data-id="${esc(id)}"><label>Name <input type="text" name="name" maxlength="100" value="${esc(bill?.name || "")}" required></label>
+    <div class="pair"><label>Amount <input name="amount" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(bill?.amount ?? "")}" required></label><label>Due date (optional) <input name="dueDate" type="date" value="${esc(bill?.dueDate || "")}"></label></div>
+    ${actions(saveButton(), bill ? deleteButton("Delete", { action: "finance-onetime-delete", id }) : "")}</form>`);
 }
 
 function planCard() {
@@ -1652,7 +1675,7 @@ function openFinance(kind, id = "", bill = false) {
   const items = kind === "category" ? state.finances.budget.categories : state.finances.debts;
   const item = items.find((entry) => entry.id === id);
   if (id && !item) throw new Error("That item was not found. Refresh finances.");
-  const label = bill || item?.dueDay ? "bill" : kind;
+  const label = bill || item?.dueDay ? "recurring bill" : kind;
   const fields = kind === "category"
     ? `<div class="pair">${number("planned", "Planned", item?.planned ?? 0)}${number("actual", "Actual", item?.actual ?? 0)}</div>
       <div class="pair"><label>Day of the month <select name="dueDay"${bill ? " required" : ""}><option value="">${bill ? "Choose a day" : "No date"}</option>${Array.from({ length: 31 }, (_, index) => index + 1).map((day) => `<option value="${day}"${item?.dueDay === day ? " selected" : ""}>${ordinal(day)}</option>`).join("")}</select></label>
@@ -2028,6 +2051,17 @@ const forms = {
     finishEditor();
   },
   "finance-category": (form, values) => saveFinanceItem(form, values, "category"),
+  "finance-onetime": (form, values) => {
+    const fields = { name: requireText(values.name, "Bill name", 100), amount: nonnegativeNumber(values.amount, "Amount"), dueDate: values.dueDate || undefined };
+    updateFinances((data) => {
+      data.bills ??= [];
+      if (!form.dataset.id) { data.bills.push({ id: crypto.randomUUID(), ...fields }); return; }
+      const bill = data.bills.find((entry) => entry.id === form.dataset.id);
+      if (!bill) throw new Error("Bill not found.");
+      Object.assign(bill, fields);
+    });
+    finishEditor();
+  },
   "letter-save": saveLetter,
   "finance-debt": (form, values) => saveFinanceItem(form, values, "debt"),
   "plan-add": (form, values) => {
@@ -2317,7 +2351,7 @@ async function deleteFitness(type, { workout: workoutId, exercise: exerciseId, i
 }
 
 async function deleteFinance(kind, id) {
-  const items = (data) => kind === "category" ? data.budget.categories : data.debts;
+  const items = (data) => kind === "category" ? data.budget.categories : kind === "onetime" ? data.bills ?? [] : data.debts;
   const item = items(state.finances).find((entry) => entry.id === id);
   if (!item) throw new Error("That item was not found. Refresh finances.");
   const client = state.google;
@@ -2542,6 +2576,15 @@ const handlers = {
     togglePaid(item, today());
   }),
   "finance-bill-add": () => openFinance("category", "", true),
+  "finance-onetime-add": () => openOneTimeBill(),
+  "finance-onetime-edit": ({ id }) => openOneTimeBill(id),
+  "finance-onetime-delete": ({ id }) => deleteFinance("onetime", id),
+  "finance-onetime-paid": ({ id }) => updateFinances((data) => {
+    const bill = data.bills?.find((entry) => entry.id === id);
+    if (!bill) throw new Error("That bill was not found. Refresh finances.");
+    if (bill.paid) delete bill.paid;
+    else bill.paid = localDate(today());
+  }),
   "finance-category-add": () => openFinance("category"),
   "finance-category-edit": ({ id }) => openFinance("category", id),
   "finance-category-delete": ({ id }) => deleteFinance("category", id),

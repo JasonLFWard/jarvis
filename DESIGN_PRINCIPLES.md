@@ -71,6 +71,8 @@ choices below unless the user asks to change them.
   categories and individual debts continue to determine the calculated totals.
 - Give every budget item and debt a checkbox for whether it is paid this month.
   Show dated items under Recurring bills, soonest first, and the rest under Budget.
+- Keep one-time and past-due bills in their own list under Recurring bills. Once
+  paid they stay paid and fold away; they do not reset each month.
 - Treat details read from scanned letters as suggestions. Never change a debt until
   they are confirmed, and never add two letters about one debt together.
 - Keep the five-year plan as a checklist, optionally grouped by year.

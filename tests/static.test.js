@@ -5,7 +5,7 @@ import { ACCOUNT_KEY, GoogleAuthorizationError, GoogleClient, LETTERS_SCOPE, SES
 import { importRecipe } from "../src/recipe-import.js";
 import { FOCUS_DEFAULTS, focusLeft, focusSettings, isPaused, readFocus, settleFocus, startPhase, togglePause } from "../src/focus.js";
 import { TODAY_CARDS, moveCard, readCards } from "../src/layout.js";
-import { DriveFinancesRepository, addPlanItem, emptyFinances, fiveYearPlanText, formatPlan, billStatus, isPaid, recurringBills, togglePaid, nextDueDate, parsePlan, planYear, validateFinances, billEvent, nextReminder, syncBillEvent } from "../src/finances.js";
+import { DriveFinancesRepository, addPlanItem, emptyFinances, fiveYearPlanText, formatPlan, billStatus, isPaid, oneTimeBills, recurringBills, togglePaid, nextDueDate, parsePlan, planYear, validateFinances, billEvent, nextReminder, syncBillEvent } from "../src/finances.js";
 import { debtDue } from "../src/finances.js";
 import { DriveLetterStore, applyLetter, groupDebts, readLetter } from "../src/letters.js";
 import { DriveFitnessRepository, applyFitnessChange, emptyFitness, validateFitness } from "../src/fitness.js";
@@ -1044,6 +1044,22 @@ test("automatic sessions fill missing durations, run hands-free and catch up aft
   assert.deepEqual([asleep.phase, asleep.elapsed(2e7)], ["complete", 100000]);
   assert.equal(workout.exercises[0].sets[0].duration, null);
   for (const setSeconds of [0, 1.5, NaN, 3601]) assert.throws(() => new GuidedWorkout(workout, "timed", 0, { setSeconds }), /Seconds per set/);
+});
+
+test("one-time bills are optional, sorted by due date and stay paid", () => {
+  const data = emptyFinances(2027);
+  assert.deepEqual(oneTimeBills(validateFinances(data)), { open: [], paid: [] }, "older data has no bills");
+  const bill = { id: "a", name: "Water", amount: 40.5 };
+  data.bills = [bill, { ...bill, id: "b", dueDate: "2027-02-01" }, { ...bill, id: "c", dueDate: "2026-11-15" },
+    { ...bill, id: "d", paid: "2026-10-01" }, { ...bill, id: "e", paid: "2026-12-01" }];
+  validateFinances(data);
+  const { open, paid } = oneTimeBills(data);
+  assert.deepEqual(open.map((item) => item.id), ["c", "b", "a"]);
+  assert.deepEqual(paid.map((item) => item.id), ["e", "d"]);
+  for (const bad of [{ name: " " }, { amount: -1 }, { amount: "4" }, { dueDate: "soon" }, { paid: true }, { id: "b" }]) {
+    assert.throws(() => validateFinances({ ...data, bills: [{ ...bill, ...bad }, data.bills[1]] }), /invalid bill/);
+  }
+  assert.throws(() => validateFinances({ ...data, bills: {} }), /invalid bill/);
 });
 
 test("bill reminders repeat monthly, pop up ahead of time and skip ones already missed", async () => {
