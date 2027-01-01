@@ -45,7 +45,7 @@ export class LocalTestClient {
   }
 
   async request(url) {
-    if (url === "https://www.googleapis.com/drive/v3/about?fields=user(permissionId)") {
+    if (url === "https://www.googleapis.com/drive/v3/about?fields=user(permissionId,emailAddress)") {
       return { user: { permissionId: "local-test" } };
     }
     throw new Error("This operation is not available in local testing mode.");

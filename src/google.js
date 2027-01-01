@@ -5,8 +5,37 @@ export const SCOPES = [
   "https://www.googleapis.com/auth/calendar.events",
   "https://www.googleapis.com/auth/drive.appdata",
 ];
+// Only files Jarvis creates. Optional, so declining it doesn't block the rest of the app.
+export const LETTERS_SCOPE = "https://www.googleapis.com/auth/drive.file";
 export const CLIENT_ID = "284927355025-7pf92g6l93tksoehmkrjdhedd1k5ug6r.apps.googleusercontent.com";
 export const SESSION_KEY = "jarvis-google-session";
+// The last account used on this device, so reconnecting can skip the account chooser.
+export const ACCOUNT_KEY = "jarvis-google-account";
+export const ABOUT = "https://www.googleapis.com/drive/v3/about?fields=user(permissionId,emailAddress)";
+
+export function readAccount(storage) {
+  let account = null;
+  try { account = JSON.parse(storage.getItem(ACCOUNT_KEY)); } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+  if (typeof account?.id !== "string" || !account.id) return null;
+  return { id: account.id, email: typeof account.email === "string" ? account.email : "", letters: account.letters === true };
+}
+
+// A session saved by another tab is only usable here if it is still valid and for the same account.
+export function sessionFor(raw, account, now = Date.now()) {
+  let session = null;
+  try { session = JSON.parse(raw); } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+  const usable = account && session?.account === account.id && typeof session.token === "string" && session.token && session.expiresAt > now;
+  return usable ? session : null;
+}
+
+// A known account skips the chooser, and Google asks again only for access it hasn't granted.
+export function signInOptions(account) {
+  return {
+    scope: [...SCOPES, ...(!account || account.letters ? [LETTERS_SCOPE] : [])].join(" "),
+    prompt: account ? "" : "select_account",
+    ...(account?.email ? { login_hint: account.email } : {}),
+  };
+}
 
 export function readGoogleSession(storage, legacyStorage, now = Date.now()) {
   const saved = storage.getItem(SESSION_KEY);
@@ -201,21 +230,28 @@ export async function deleteRecurringEvents(client, events, scope, onDeleted) {
 
 export class GoogleClient {
   constructor(token, expiresIn, fetcher = (...args) => globalThis.fetch(...args)) {
-    this.token = token;
-    this.expiresAt = Date.now() + expiresIn * 1000;
+    this.renew(token, expiresIn);
     this.fetcher = fetcher;
   }
 
-  async request(url, options = {}) {
+  renew(token, expiresIn) {
+    this.token = token;
+    this.expiresAt = Date.now() + expiresIn * 1000;
+  }
+
+  async request(url, { as = "json", timeout = 20000, ...options } = {}) {
     if (Date.now() >= this.expiresAt) throw new GoogleAuthorizationError("Google authorization expired. Connect Google again.", this);
+    const { token } = this;
     const response = await this.fetcher(url, {
       ...options,
-      headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers, Authorization: `Bearer ${this.token}` },
-      signal: AbortSignal.timeout(20000),
+      headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers, Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(timeout),
     });
+    // Reconnected while this was in flight. Google refused it, so sending it again is safe.
+    if (response.status === 401 && token !== this.token) return this.request(url, { as, timeout, ...options });
     if (response.status === 401) throw new GoogleAuthorizationError("Google authorization expired or was revoked. Connect Google again.", this);
     if (!response.ok) throw Object.assign(new Error(`Google request failed (${response.status}). Check permissions or reconnect Google.`), { status: response.status });
-    return response.status === 204 ? null : response.json();
+    return response.status === 204 ? null : response[as]();
   }
 
   async pages(url, parameters) {

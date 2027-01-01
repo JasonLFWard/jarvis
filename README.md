@@ -133,7 +133,8 @@ server after publication.
 1. In [Google Cloud Console](https://console.cloud.google.com/), enable the
    Google Tasks API, Google Calendar API, and Google Drive API.
 2. Configure the OAuth consent screen and declare the Tasks, Calendar events,
-   and `drive.appdata` scopes. For an external app in testing, add each
+   `drive.appdata`, and `drive.file` scopes. The last is only for debt letters;
+   the rest of Jarvis works without it. For an external app in testing, add each
    Google account as a test user.
 3. Configure the OAuth **Web application** client used in `src/google.js`.
    Add the Pages site's origin, such as `https://USERNAME.github.io`, under
@@ -146,19 +147,25 @@ server after publication.
 The client ID is public; do not upload a client secret. Google access tokens
 are stored in this browser's local storage so reopening the app or using
 another tab can restore the session until the token expires. Google tokens are
-short-lived; reconnect after expiration. Scripts and extensions with access to
+short-lived, lasting about an hour. Jarvis then keeps the page and any open form
+in place and shows **Reconnect**. One tap usually renews access without choosing
+an account; the browser must allow pop-ups. The account's ID and email address
+are remembered in this browser until you sign out. While the app's publishing
+status is **Testing** in Google Cloud, Google asks for approval again every seven
+days. Scripts and extensions with access to
 the page may access the token, and anyone using this browser profile may access
 the account while it remains valid. Use a trusted browser and sign out on shared
-devices. Sign out clears the stored token and Jarvis's displayed data in open
+devices. Sign out clears the stored token, the remembered account, and Jarvis's displayed data in open
 tabs, but does not sign you out of Google or revoke the app's permissions.
-If another tab changes the Google session, reload to connect to that session;
+Reconnecting in one tab also reconnects other tabs using the same account. If
+another tab signs out or changes accounts, reload to connect to that session;
 unsubmitted form edits in the current tab are discarded. Public use may require
 Google OAuth verification. The app can
 create, edit, complete, reopen, and delete tasks, and create, edit, and delete
 primary-calendar events.
 
 The app opens on **Today**: the task to do now, your top three, the calendar,
-today's schedule, and today's routines. Meals, money, and workout cards are optional. Choose and
+a short task list, today's schedule, and today's routines. Meals, money, and workout cards are optional. Choose and
 order cards under **Settings > Today screen**; the choice is saved for that Google
 account in this browser, not synced between devices. It replaces the earlier
 drag-and-resize homepage layout. The theme defaults to dark.
@@ -231,6 +238,11 @@ Select income to edit it, or budget vs actual or total debt to show that list.
 Select a category or debt to edit or delete it.
 Budget and debt totals are calculated from categories and individual debts;
 monthly remaining is income minus actual expenses. The summary remains visible.
+Budget items with a day of the month appear under **Recurring bills**; the rest
+stay under **Budget**. Tick the checkbox beside an item or debt once it is paid
+this month. Checkboxes clear when a new calendar month starts, and a bill you pay
+yourself shows as overdue if its day passes unticked. Ticking does not change the
+actual amount, debt balance, or phone reminder.
 A budget category can have a day of the month and either **I pay it** or **Comes
 out automatically**; the list shows the next date. With a day set, **Phone
 reminder** adds a monthly event to the primary Google Calendar with a popup on
@@ -238,7 +250,22 @@ the day or up to a week before, at the chosen time. The phone's Google Calendar
 app shows the notification, so it must be signed in to the same account with
 notifications allowed. Editing, turning off, or deleting the reminder or its
 category updates that event; editing the event in Google Calendar does not
-change Jarvis. Local testing mode sends no notifications. The five-year plan is a
+change Jarvis. Local testing mode sends no notifications. 
+
+Under **Total debt**, **Add letters** takes photos or PDFs of debt letters, one
+file per letter and up to 5 MB each. On a phone, scan with the Google Drive app
+and then choose Drive in the file picker. Google Drive reads the text through a
+temporary document that Jarvis deletes straight away, and Jarvis suggests the
+company, type, last four account digits, amounts, and dates. Check them before
+saving: suggestions can be wrong. Google recommends clear, upright scans of 2 MB
+or less. Saved scans go to a **Jarvis letters** folder in your Drive; your original
+scan is not changed. Each letter belongs to one debt, and only the newest letter
+sets its balance, so repeat letters are not added twice. Open a debt to see or
+delete its letters; deleted scans move to the Drive trash. People who signed in
+before this feature must sign out and in again to allow it. Testing mode neither
+reads nor keeps scans.
+
+The five-year plan is a
 checklist: add goals, optionally under a year, check them off, or select one to
 edit or delete it. Text from the earlier plan box becomes one goal per line. Finance changes
 are saved locally and synced to the account's private Drive app-data folder.

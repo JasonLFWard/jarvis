@@ -1,4 +1,5 @@
 import { addDays, localDate } from "./google.js";
+import { DEBT_TYPES } from "./letters.js";
 import { isMissing, putReminder, reminderEvent, removeReminder } from "./reminders.js";
 
 export const emptyFinances = (year = new Date().getFullYear()) => ({
@@ -65,12 +66,32 @@ export function addPlanItem(lines, item, year = "") {
 }
 
 // Monthly bills use the last day of the month when their day doesn't exist.
+function dueInMonth(day, from, offset) {
+  const last = new Date(from.getFullYear(), from.getMonth() + offset + 1, 0).getDate();
+  return new Date(from.getFullYear(), from.getMonth() + offset, Math.min(day, last));
+}
+
 export function nextDueDate(day, from) {
-  const inMonth = (offset) => {
-    const last = new Date(from.getFullYear(), from.getMonth() + offset + 1, 0).getDate();
-    return new Date(from.getFullYear(), from.getMonth() + offset, Math.min(day, last));
-  };
-  return inMonth(0) >= from ? inMonth(0) : inMonth(1);
+  const due = dueInMonth(day, from, 0);
+  return due >= from ? due : dueInMonth(day, from, 1);
+}
+
+// "paid" holds the month it was ticked for, so every item starts unpaid again in a new month.
+export const isPaid = (item, now) => item.paid === localDate(now).slice(0, 7);
+
+export function togglePaid(item, now) {
+  if (isPaid(item, now)) delete item.paid;
+  else item.paid = localDate(now).slice(0, 7);
+}
+
+// The date to show for a bill: this month's until it is paid, then next month's.
+export function billStatus(item, now) {
+  const paid = isPaid(item, now), due = dueInMonth(item.dueDay, now, paid ? 1 : 0);
+  return { paid, due, late: !paid && !item.autopay && localDate(due) < localDate(now) };
+}
+
+export function recurringBills(finances) {
+  return finances.budget.categories.filter((item) => item.dueDay).sort((a, b) => a.dueDay - b.dueDay);
 }
 
 // The next time a bill's reminder will go off, and the due date it is for.
@@ -114,9 +135,27 @@ export async function syncBillEvent(client, previous, item, newId, now, timeZone
   return newId;
 }
 
+const validPaid = (value) => value === undefined || (typeof value === "string" && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(value));
+
 function validReminder(value) {
   return value && text(value.eventId, 1024, true) && Number.isInteger(value.days) && value.days >= 0 && value.days <= 28 &&
     typeof value.time === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value.time);
+}
+
+const validDay = (value) => typeof value === "string" && /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(value);
+
+function validLetterDetails(debt) {
+  return (debt.type === undefined || DEBT_TYPES.includes(debt.type)) &&
+    (debt.account === undefined || (typeof debt.account === "string" && /^[a-z0-9]{1,4}$/i.test(debt.account))) &&
+    (debt.dueDate === undefined || validDay(debt.dueDate)) &&
+    (debt.letters === undefined || (Array.isArray(debt.letters) && debt.letters.every((letter) => letter && text(letter.id, 200, true) &&
+      validDay(letter.date) && nonnegativeNumber(letter.balance))));
+}
+
+// A letter's due date matters until the debt is ticked as paid for that month or later.
+export function debtDue(debt, now) {
+  if (!debt.dueDate || (debt.paid && debt.paid >= debt.dueDate.slice(0, 7))) return null;
+  return { day: debt.dueDate, late: debt.dueDate < localDate(now) };
 }
 
 export function validateFinances(value) {
@@ -134,7 +173,7 @@ export function validateFinances(value) {
   for (const category of value.budget.categories) {
     if (!category || !text(category.id, 100, true) || categoryIds.has(category.id) ||
         !text(category.name, 100, true) || !nonnegativeNumber(category.planned) ||
-        !nonnegativeNumber(category.actual) ||
+        !nonnegativeNumber(category.actual) || !validPaid(category.paid) ||
         (category.dueDay !== undefined && (!Number.isInteger(category.dueDay) || category.dueDay < 1 || category.dueDay > 31)) ||
         (category.autopay !== undefined && typeof category.autopay !== "boolean") ||
         (category.reminder !== undefined && (!category.dueDay || !validReminder(category.reminder)))) {
@@ -147,7 +186,7 @@ export function validateFinances(value) {
   for (const debt of value.debts) {
     if (!debt || !text(debt.id, 100, true) || debtIds.has(debt.id) ||
         !text(debt.name, 100, true) || !nonnegativeNumber(debt.balance) ||
-        !nonnegativeNumber(debt.minimum) || !nonnegativeNumber(debt.rate)) {
+        !nonnegativeNumber(debt.minimum) || !nonnegativeNumber(debt.rate) || !validPaid(debt.paid) || !validLetterDetails(debt)) {
       throw new Error("Finances data contains an invalid debt.");
     }
     debtIds.add(debt.id);

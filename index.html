@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://api.github.com https://tasks.googleapis.com https://www.googleapis.com https://accounts.google.com/gsi/ https://recipes.airon.app; frame-src https://accounts.google.com/gsi/; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://api.github.com https://tasks.googleapis.com https://www.googleapis.com https://accounts.google.com/gsi/ https://recipes.airon.app; frame-src https://accounts.google.com/gsi/; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>Jarvis</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://accounts.google.com/gsi/client" async></script>
@@ -25,6 +25,7 @@
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="m4 20 1-4L16 5l3 3L8 19l-4 1zM13.500 7.500l3 3"/></symbol>
   <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l4 4v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7M10 20.500h4"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5.500A1.500 1.500 0 0 1 5.500 4H8M16 4h2.500A1.500 1.500 0 0 1 20 5.500V8M20 16v2.500a1.500 1.500 0 0 1-1.500 1.500H16M8 20H5.500A1.500 1.500 0 0 1 4 18.500V16M8 9.500h8M8 14.500h5"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol>
   <symbol id="i-left" viewBox="0 0 24 24"><path d="m14.500 6-6 6 6 6"/></symbol>
@@ -40,6 +41,7 @@
     <h1>Jarvis</h1>
     <p class="muted">Your day in one place.</p>
     <form id="google-connect"><button class="primary" type="submit">Continue with Google</button></form>
+    <p id="login-account" class="small muted" hidden><span></span> <button type="button" class="link" data-action="google-switch">Use another account</button></p>
     <button type="button" id="test-mode-button" data-action="test-mode" hidden>Try local testing mode</button>
     <div class="login-footer"><button type="button" class="link" data-action="theme-toggle"></button><span class="small muted" data-preview-version></span></div>
   </div>
@@ -61,6 +63,7 @@
     <span id="test-mode-notice" class="chip" title="Data stays in this browser, separate from Google." hidden>Test data</span>
     <button type="button" class="icon-button" id="settings-button" data-action="settings-open" aria-label="Settings" title="Settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg></button>
   </header>
+  <div id="reconnect" class="reconnect" role="status" hidden><span></span><button type="button" data-action="google-reconnect">Reconnect</button></div>
   <main id="main" tabindex="-1">
     <section class="view" id="view-today" aria-labelledby="title-today" hidden>
       <header class="view-header"><h1 id="title-today">Today</h1><span class="sync" data-sync="planner" data-errors-only hidden><span role="status"></span><button type="button" class="link"></button></span><div class="view-actions" id="today-actions"></div></header>
@@ -129,6 +132,7 @@
 <dialog id="picker-dialog" class="confirm picker">
   <div class="sheet"><p class="sheet-error" role="alert" hidden></p><div id="picker-body"></div></div>
 </dialog>
+<input type="file" id="letter-files" accept="image/*,application/pdf" multiple hidden>
 <div id="toasts" class="toasts"></div>
 </body>
 </html>

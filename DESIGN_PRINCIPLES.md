@@ -69,10 +69,14 @@ choices below unless the user asks to change them.
   finances. The income card opens its editor, and the budget and debt cards show
   their lists;
   categories and individual debts continue to determine the calculated totals.
+- Give every budget item and debt a checkbox for whether it is paid this month.
+  Show dated items under Recurring bills, soonest first, and the rest under Budget.
+- Treat details read from scanned letters as suggestions. Never change a debt until
+  they are confirmed, and never add two letters about one debt together.
 - Keep the five-year plan as a checklist, optionally grouped by year.
 - Give each budget category a monthly date and say whether it is paid by hand or
   comes out automatically. Phone reminders are optional and off by default.
-- Show the calendar on Today. Routines start folded on Today and fully open on
+- Show the calendar on Today, with a short task list under it. Routines start folded on Today and fully open on
   the Routines screen.
 - Pick dates on a month calendar and times on a round, Android-style clock, the
   same on every device. Typing into the field still works from a keyboard.

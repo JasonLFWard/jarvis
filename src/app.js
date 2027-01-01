@@ -1,8 +1,9 @@
 import { DriveFoodRepository, applyFoodChange, emptyFood, validateFood, validUrl } from "./food.js";
-import { CLIENT_ID, GoogleAuthorizationError, GoogleClient, SCOPES, SESSION_KEY, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, monday, parseDate, readGoogleSession, recurringDeletionTargets, suggestTask } from "./google.js";
+import { ABOUT, ACCOUNT_KEY, CLIENT_ID, GoogleAuthorizationError, GoogleClient, LETTERS_SCOPE, SCOPES, SESSION_KEY, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, monday, parseDate, readAccount, readGoogleSession, recurringDeletionTargets, suggestTask, sessionFor, signInOptions } from "./google.js";
 import { importRecipe } from "./recipe-import.js";
 import { TODAY_CARDS, moveCard, readCards } from "./layout.js";
-import { DriveFinancesRepository, addPlanItem, emptyFinances, fiveYearPlanText, formatPlan, nextDueDate, nextReminder, parsePlan, planYear, syncBillEvent, validateFinances } from "./finances.js";
+import { DriveFinancesRepository, addPlanItem, billStatus, debtDue, emptyFinances, fiveYearPlanText, formatPlan, isPaid, nextReminder, parsePlan, planYear, recurringBills, syncBillEvent, togglePaid, validateFinances } from "./finances.js";
+import { DEBT_TYPES, DriveLetterStore, LocalLetterStore, applyLetter, groupDebts, prepareScan, readLetter } from "./letters.js";
 import { putReminder, readTaskEvent, reminderTime, removeReminder, taskEvent, taskEventId } from "./reminders.js";
 import { DriveFitnessRepository, applyFitnessChange, emptyFitness, validateFitness } from "./fitness.js";
 import { DEFAULT_REST_SECONDS, GuidedWorkout } from "./guided-workout.js";
@@ -32,9 +33,10 @@ const SLOTS = ["Breakfast", "Lunch", "Dinner"];
 
 const today = () => parseDate(localDate(new Date()));
 const freshData = () => ({
-  google: null, testing: false, expiryTimer: null, googleReady: false, sync: {}, backgroundErrors: {},
+  google: null, testing: false, account: null, expired: false, expiryTimer: null, googleReady: false, sync: {}, backgroundErrors: {},
   foodRepo: null, food: null, sha: null, foodBusy: false, foodKey: null, pendingFood: null,
   financeRepo: null, finances: null, financeSha: null, financeBusy: false, financeBase: null, financesKey: null, pendingFinances: null,
+  letterStore: null, letterJob: null,
   fitnessRepo: null, fitness: null, fitnessSha: null, fitnessBusy: false, fitnessKey: null, pendingFitness: null,
   plannerRepo: null, planner: null, plannerSha: null, plannerBase: null, plannerBusy: false, plannerKey: null, pendingPlanner: null,
   guidedWorkout: null, guidedTimer: null, layoutKey: null, cards: readCards(null),
@@ -100,18 +102,20 @@ function clearDialogError(dialog) {
 }
 
 function fail(error) {
-  let calendarInterrupted = false;
+  let message = error instanceof Error ? error.message : String(error);
   if (error instanceof GoogleAuthorizationError) {
     if (error.client !== state.google) return;
-    calendarInterrupted = state.calendarDeleting || error.calendarDeletionInterrupted;
-    disconnectGoogle();
+    const known = state.expired;
+    expireGoogle(error.calendarDeletionInterrupted ? "Some events may not be deleted. Reconnect to check." : undefined);
+    // The bar already says it, unless a dialog covers the bar or the person just tried something.
+    if (!known && !document.querySelector("dialog[open]")) return;
+    message = "Reconnect to Google, then try again.";
   }
-  const message = (error instanceof Error ? error.message : String(error)) +
-    (calendarInterrupted ? " Calendar deletion may be incomplete; check the calendar before retrying." : "");
   const dialog = [...document.querySelectorAll("dialog[open]:not(#confirm-dialog)")].at(-1);
   if (dialog) {
     const element = dialog.querySelector(".sheet-error");
     element.textContent = message;
+    if (state.expired) element.insertAdjacentHTML("beforeend", ' <button type="button" data-action="google-reconnect">Reconnect</button>');
     element.hidden = false;
     element.scrollIntoView({ block: "nearest" });
   } else if (!state.google) notice(message, true);
@@ -120,7 +124,7 @@ function fail(error) {
 
 // Background work repeats, so the same failure is only announced once.
 function backgroundFail(store, error) {
-  if (error instanceof GoogleAuthorizationError) { fail(error); return; }
+  if (error instanceof GoogleAuthorizationError) { if (error.client === state.google) expireGoogle(); return; }
   if (state.sync[store]?.kind !== "error") setSync(store, "error", "Could not load");
   const message = error instanceof Error ? error.message : String(error);
   if (state.backgroundErrors[store] === message) return;
@@ -183,7 +187,11 @@ function applyTheme(theme) {
 function disconnectGoogle(clearSession = true) {
   clearTimeout(state.expiryTimer);
   clearInterval(state.guidedTimer);
-  if (clearSession && !state.testing) localStorage.removeItem(SESSION_KEY);
+  if (clearSession && !state.testing) {
+    // Other tabs read a session that goes without its account as a sign-out.
+    localStorage.removeItem(ACCOUNT_KEY);
+    localStorage.removeItem(SESSION_KEY);
+  }
   sessionStorage.removeItem(SESSION_KEY);
   Object.assign(state, freshData());
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
@@ -193,9 +201,47 @@ function disconnectGoogle(clearSession = true) {
     $(`#${id}-actions`).replaceChildren();
   }
   $("#test-mode-notice").hidden = true;
+  $("#reconnect").hidden = true;
   $("#dashboard").hidden = true;
   $("#login").hidden = false;
+  renderLogin();
   document.title = "Jarvis";
+}
+
+function renderLogin() {
+  const account = readAccount(localStorage);
+  $("#login-account").hidden = !account;
+  $("#login-account span").textContent = account?.email ?? "";
+}
+
+// Everything stays on screen. Saved changes wait in this browser until Google is reconnected.
+function expireGoogle(message = "Google needs a quick reconnect. Your place is kept.") {
+  clearTimeout(state.expiryTimer);
+  if (!state.expired) {
+    state.expired = true;
+    const raw = localStorage.getItem(SESSION_KEY);
+    // Another tab may already have saved a newer session.
+    if (raw?.includes(JSON.stringify(state.google.token))) localStorage.removeItem(SESSION_KEY);
+  }
+  $("#reconnect span").textContent = message;
+  $("#reconnect").hidden = false;
+}
+
+function watchExpiry(expiresAt) {
+  clearTimeout(state.expiryTimer);
+  state.expiryTimer = setTimeout(() => expireGoogle(), expiresAt - Date.now());
+}
+
+// The client is renewed in place, so open forms and running work carry on with it.
+async function resumeGoogle({ token, expiresAt }) {
+  const client = state.google;
+  client.renew(token, (expiresAt - Date.now()) / 1000);
+  state.expired = false;
+  watchExpiry(expiresAt);
+  $("#reconnect").hidden = true;
+  for (const button of document.querySelectorAll(".sheet-error [data-action='google-reconnect']")) clearDialogError(button.closest("dialog"));
+  if (state.layoutKey) syncStores();
+  await Promise.all([refreshGoogle(), state.layoutKey ? null : initializeData(client)]);
 }
 
 function openDashboard() {
@@ -210,16 +256,13 @@ async function connectGoogle(token, expiresAt) {
   const remaining = expiresAt - Date.now();
   if (remaining <= 0) throw new Error("Google authorization expired. Connect Google again.");
   state.google = new GoogleClient(token, remaining / 1000);
+  state.account = readAccount(localStorage);
   state.foodRepo = new DriveFoodRepository(state.google);
   state.financeRepo = new DriveFinancesRepository(state.google);
   state.fitnessRepo = new DriveFitnessRepository(state.google);
+  state.letterStore = new DriveLetterStore(state.google);
   state.plannerRepo = new DrivePlannerRepository(state.google);
-  state.expiryTimer = setTimeout(() => {
-    const dirty = hasUnsaved(), calendarInterrupted = state.calendarDeleting;
-    disconnectGoogle();
-    notice((dirty ? "Google authorization expired. Unsaved form changes were discarded; connect again." : "Google authorization expired. Connect again.") +
-      (calendarInterrupted ? " Calendar deletion may be incomplete; check the calendar before retrying." : ""), true);
-  }, remaining);
+  watchExpiry(expiresAt);
   openDashboard();
   const client = state.google;
   await Promise.all([refreshGoogle(), initializeData(client)]);
@@ -231,6 +274,7 @@ async function connectTesting() {
   state.google = new LocalTestClient(localStorage);
   state.foodRepo = new LocalSnapshotRepository(localStorage, "food", emptyFood, validateFood);
   state.financeRepo = new LocalSnapshotRepository(localStorage, "finances", emptyFinances, validateFinances);
+  state.letterStore = new LocalLetterStore();
   state.fitnessRepo = new LocalSnapshotRepository(localStorage, "fitness", emptyFitness, validateFitness);
   state.plannerRepo = new LocalSnapshotRepository(localStorage, "planner", emptyPlanner, validatePlanner);
   openDashboard();
@@ -239,10 +283,15 @@ async function connectTesting() {
 }
 
 async function initializeData(client) {
-  const about = await client.request("https://www.googleapis.com/drive/v3/about?fields=user(permissionId)");
+  const about = await client.request(ABOUT);
   if (state.google !== client) return;
   const id = about.user?.permissionId;
   if (!id) throw new Error("Google Drive did not identify this account, so sync is unavailable.");
+  // Sessions from before accounts were remembered.
+  if (!state.testing && !state.account) {
+    state.account = { id, email: about.user.emailAddress ?? "", letters: false };
+    localStorage.setItem(ACCOUNT_KEY, JSON.stringify(state.account));
+  }
   state.layoutKey = state.testing ? "jarvis-local-test-today" : `jarvis-today-${id}`;
   localStorage.removeItem(state.testing ? "jarvis-local-test-layout" : `jarvis-layout-${id}`);
   state.cards = readCards(localStorage.getItem(state.layoutKey));
@@ -862,6 +911,19 @@ function workoutsCard() {
     : '<p class="empty">No workouts ready. <a href="#fitness">Set one up</a></p>';
 }
 
+const TODAY_TASKS = 6;
+
+function tasksCard() {
+  if (!state.googleReady) return '<p class="empty">Loading…</p>';
+  if (!state.lists.length) return '<p class="empty">Create a list in Google Tasks to start adding tasks here.</p>';
+  const open = openTasks(), more = open.length - TODAY_TASKS;
+  return `<form class="quick-add" data-form="task-create"><input type="text" name="title" maxlength="1024" placeholder="Add a task for today" aria-label="New task for today" autocomplete="off" required data-keep="today-task-title">
+      <input type="hidden" name="due" value="${localDate(today())}"><input type="hidden" name="list" value="${esc(state.lists[0].id)}">
+      <button type="submit" class="icon-button accent" aria-label="Add task" title="Add task" data-key="today-task-add">${icon("plus")}</button></form>
+    ${open.length ? `<ul class="rows">${open.slice(0, TODAY_TASKS).map(({ list, task }) => taskRow(list, task, "", false)).join("")}</ul>` : '<p class="empty">All clear.</p>'}
+    ${more > 0 ? `<a class="more-link" href="#tasks">${more} more</a>` : ""}`;
+}
+
 function renderToday() {
   $("#title-today").textContent = today().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   const cards = {
@@ -869,6 +931,7 @@ function renderToday() {
     calendar: () => `<section class="card wide"><header class="card-header"><h2>Calendar</h2><span class="spacer"></span>
       ${iconButton("plus", "Add event", { action: "event-add", day: localDate(state.selected), key: "today-event-add" })}<a class="quiet-link" href="#calendar" aria-label="Open Calendar">${icon("right")}</a></header>
       ${state.googleReady ? calendarMarkup() : '<p class="empty">Loading…</p>'}</section>`,
+    tasks: () => card("Tasks", "tasks", tasksCard()),
     schedule: () => card("Schedule", "calendar", scheduleCard()),
     routines: () => card("Routines", "routines", routinesCard()),
     meals: () => card("Meals", "food", mealsCard()),
@@ -887,12 +950,16 @@ function bar(value, total) {
   return `<div class="bar${value > total ? " over" : ""}" aria-hidden="true"><span style="width:${percent}%"></span></div>`;
 }
 
+// Most urgent first: overdue, today, upcoming, then no date.
+function openTasks() {
+  const rank = { overdue: 0, today: 1, upcoming: 2, none: 3 };
+  return state.lists.flatMap((list) => list.tasks.filter((task) => task.status !== "completed").map((task) => ({ list, task, due: dueInfo(task) })))
+    .sort((a, b) => rank[a.due.group] - rank[b.due.group] || (a.due.day || "").localeCompare(b.due.day || ""));
+}
+
 function openPriorityPicker() {
   const chosen = todaysPriorities();
-  const rank = { overdue: 0, today: 1, upcoming: 2, none: 3 };
-  const open = state.lists.flatMap((list) => list.tasks.filter((task) => task.status !== "completed" &&
-    !chosen.some((ref) => ref.listId === list.id && ref.taskId === task.id)).map((task) => ({ list, task, due: dueInfo(task) })))
-    .sort((a, b) => rank[a.due.group] - rank[b.due.group] || (a.due.day || "").localeCompare(b.due.day || ""));
+  const open = openTasks().filter(({ list, task }) => !chosen.some((ref) => ref.listId === list.id && ref.taskId === task.id));
   openEditor("planner", "Add to top three", open.length ? `<ul class="rows">${open.map(({ list, task }) =>
     `<li><button type="button" class="pick" data-action="priority-add" data-list="${esc(list.id)}" data-id="${esc(task.id)}"><span class="row-main">${esc(task.title || "Untitled task")}</span><span class="meta">${taskMeta(list, task)}</span></button></li>`).join("")}</ul>`
     : `<p class="empty">No other open tasks.</p>${actions('<button type="button" class="primary" data-action="go" data-view="tasks">Go to Tasks</button>')}`);
@@ -900,11 +967,11 @@ function openPriorityPicker() {
 
 // ---------- Tasks ----------
 
-function taskRow(list, task, group) {
+function taskRow(list, task, group, selecting = state.taskSelecting) {
   const done = task.status === "completed", title = task.title || "Untitled task";
   const ids = { list: list.id, id: task.id };
   const selected = state.taskSelection.has(taskKey(list.id, task.id));
-  if (state.taskSelecting) {
+  if (selecting) {
     return `<li class="row selectable">${check(selected, `Select ${title}`, { action: "task-select", ...ids, key: `task:${task.id}` })}<span class="row-main">${esc(title)}</span><span class="meta">${taskMeta(list, task, group)}</span></li>`;
   }
   return `<li class="row${done ? " done" : ""}">${check(done, `Complete ${title}`, { action: "task-toggle", ...ids, key: `task:${task.id}` })}
@@ -1280,17 +1347,27 @@ function renderFinances() {
   if (!finances) return;
   const { planned, actual, debt, remaining } = financeTotals();
   const stat = (action, tab, label, value, pressed) => `<button type="button" class="stat" data-action="${action}" data-value="${tab}" data-key="stat:${tab}"${pressed === undefined ? "" : ` aria-pressed="${pressed}"`}><span class="meta">${label}</span><strong>${esc(value)}</strong></button>`;
-  const budget = finances.budget.categories.map((item) => `<li><button type="button" class="pick" data-action="finance-category-edit" data-id="${esc(item.id)}" data-key="category:${esc(item.id)}">
-    <span class="row-main">${esc(item.name)}<span class="meta">${esc(dueText(item))}</span>${bar(item.actual, item.planned)}</span><span class="amount${item.actual > item.planned ? " late" : ""}">${esc(money(item.actual))} <span class="meta">of ${esc(money(item.planned))}</span></span></button></li>`).join("");
-  const debts = finances.debts.map((item) => `<li><button type="button" class="pick" data-action="finance-debt-edit" data-id="${esc(item.id)}" data-key="debt:${esc(item.id)}">
-    <span class="row-main">${esc(item.name)}<span class="meta">${esc(item.rate)}% · ${esc(money(item.minimum))}/mo minimum</span></span><span class="amount">${esc(money(item.balance))}</span></button></li>`).join("");
+  const now = today(), bills = recurringBills(finances), others = finances.budget.categories.filter((item) => !item.dueDay);
+  const paidCheck = (kind, item) => check(isPaid(item, now), `Paid ${item.name} this month`, { action: "finance-paid", kind, id: item.id, key: `paid:${item.id}` });
+  const paidRow = (item) => `<li class="row${isPaid(item, now) ? " paid" : ""}">`;
+  const categoryRows = (items) => items.map((item) => `${paidRow(item)}${paidCheck("category", item)}<button type="button" class="pick" data-action="finance-category-edit" data-id="${esc(item.id)}" data-key="category:${esc(item.id)}">
+    <span class="row-main">${esc(item.name)}${dueText(item, now)}${bar(item.actual, item.planned)}</span><span class="amount${item.actual > item.planned ? " late" : ""}">${esc(money(item.actual))} <span class="meta">of ${esc(money(item.planned))}</span></span></button></li>`).join("");
+  const debtRows = (items) => items.map((item) => `${paidRow(item)}${paidCheck("debt", item)}<button type="button" class="pick" data-action="finance-debt-edit" data-id="${esc(item.id)}" data-key="debt:${esc(item.id)}">
+    <span class="row-main">${esc(item.name)}<span class="meta">${debtText(item, now)}</span></span><span class="amount">${esc(money(item.balance))}</span></button></li>`).join("");
+  const groups = groupDebts(finances.debts);
+  const debts = groups.every((group) => group.type === "Not sorted") ? debtRows(finances.debts)
+    : groups.map(({ type, items, total }) => `<li class="group-row"><span>${type}</span><span>${esc(money(total))}</span></li>${debtRows(items)}`).join("");
   const isBudget = state.financeTab === "budget";
+  const unpaid = bills.filter((item) => !isPaid(item, now));
+  const billsCard = `<section class="card"><header class="card-header"><h2>Recurring bills</h2>${iconButton("plus", "Add bill", { action: "finance-bill-add", key: "bill-add" })}</header>
+      ${bills.length ? `<p class="meta">${unpaid.length ? `${bills.length - unpaid.length} of ${bills.length} paid · ${esc(money(unpaid.reduce((total, item) => total + item.planned, 0)))} to go` : "All paid this month"}</p><ul class="rows">${categoryRows(bills)}</ul>` : '<p class="empty">No bills yet.</p>'}</section>`;
   renderInto($("#finances-content"), `<div class="stats"><div class="stat lead"><span class="meta">Left this month</span><strong${remaining < 0 ? ' class="late"' : ""}>${esc(money(remaining))}</strong></div>
       ${stat("finance-income", "income", "Income", money(finances.budget.income))}
       ${stat("finance-tab", "budget", "Budget vs actual", `${money(planned)} / ${money(actual)}`, isBudget)}
       ${stat("finance-tab", "debt", "Total debt", money(debt), !isBudget)}</div>
-    <section class="card"><header class="card-header"><h2>${isBudget ? "Budget" : "Debts"}</h2>${iconButton("plus", isBudget ? "Add category" : "Add debt", { action: isBudget ? "finance-category-add" : "finance-debt-add", key: "finance-add" })}</header>
-      ${isBudget ? budget ? `<ul class="rows">${budget}</ul>` : '<p class="empty">No categories yet.</p>' : debts ? `<ul class="rows">${debts}</ul>` : '<p class="empty">No debts tracked.</p>'}</section>
+    ${isBudget ? billsCard : ""}
+    <section class="card"><header class="card-header"><h2>${isBudget ? "Budget" : "Debts"}</h2><div class="header-actions">${isBudget ? "" : `<button type="button" data-action="letters-add" data-key="letters-add">${icon("scan")}Add letters</button>`}${iconButton("plus", isBudget ? "Add category" : "Add debt", { action: isBudget ? "finance-category-add" : "finance-debt-add", key: "finance-add" })}</div></header>
+      ${isBudget ? others.length ? `<ul class="rows">${categoryRows(others)}</ul>` : `<p class="empty">No ${bills.length ? "other " : ""}categories yet.</p>` : debts ? `<ul class="rows">${debts}</ul>` : '<p class="empty">No debts tracked.</p>'}</section>
     ${planCard()}`);
   renderToday();
 }
@@ -1324,15 +1401,138 @@ function openPlanItem(index) {
     <label>Year <select name="year">${yearOptions(today().getFullYear(), year)}</select></label>${actions(saveButton(), deleteButton("Delete", { action: "plan-delete", index }))}</form>`);
 }
 
-function dueText(item) {
-  if (!item.dueDay) return "No date";
-  const now = today(), date = nextDueDate(item.dueDay, now);
-  return `${item.autopay ? "Comes out" : "Pay by"} ${localDate(date) === localDate(now) ? "today" : monthDay(date)}${item.reminder ? " · Reminder on" : ""}`;
+function dueText(item, now) {
+  if (!item.dueDay) return isPaid(item, now) ? '<span class="meta">Paid this month</span>' : "";
+  const { paid, due, late } = billStatus(item, now);
+  const label = paid ? "Paid · Next" : late ? "Overdue," : item.autopay ? "Comes out" : "Pay by";
+  return `<span class="meta${late ? " late" : ""}">${label} ${localDate(due) === localDate(now) ? "today" : esc(monthDay(due))}${item.reminder ? " · Reminder on" : ""}</span>`;
+}
+
+function debtText(item, now) {
+  const due = debtDue(item, now), letters = item.letters?.length;
+  return [item.account && `Ending ${esc(item.account)}`, `${esc(item.rate)}%`, `${esc(money(item.minimum))}/mo minimum`, letters && plural(letters, "letter"),
+    due && `<span${due.late ? ' class="late"' : ""}>${due.late ? "Overdue," : "Due"} ${esc(shortDate(parseDate(due.day)))}</span>`, isPaid(item, now) && "Paid this month"].filter(Boolean).join(" · ");
+}
+
+const debtTypeField = (current = "") => `<label>Type <select name="type"><option value="">Not sorted</option>${DEBT_TYPES.map((type) => `<option${type === current ? " selected" : ""}>${type}</option>`).join("")}</select></label>`;
+const accountField = (current = "") => `<label>Account, last 4 <input type="text" name="account" maxlength="4" pattern="[A-Za-z0-9]*" autocomplete="off" value="${esc(current)}"></label>`;
+
+function letterList(debt) {
+  if (!debt?.letters?.length) return "";
+  return `<h3>Letters</h3><ul class="rows">${debt.letters.map((letter) => {
+    const day = parseDate(letter.date).toLocaleDateString(undefined, { dateStyle: "medium" }), link = state.letterStore.link(letter.id);
+    return `<li class="row"><span class="row-main">${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${esc(day)}</a>` : esc(day)}</span><span class="amount">${esc(money(letter.balance))}</span>${iconButton("close", `Delete letter from ${day}`, { action: "letter-delete", debt: debt.id, id: letter.id })}</li>`;
+  }).join("")}</ul>`;
+}
+
+// ---------- Scanned debt letters ----------
+
+async function startLetters(files) {
+  if (!files.length || !state.google) return;
+  if (!state.finances) throw new Error("Finances are not ready. Refresh and try again.");
+  if ($("#editor-dialog").open) return;
+  await nextLetter({ files, index: -1 });
+}
+
+async function nextLetter(job) {
+  revokeScan(job);
+  job.savedId = null;
+  job.index += 1;
+  if (job.index >= job.files.length) {
+    state.letterJob = null;
+    $("#editor-dialog").close();
+    return;
+  }
+  const original = job.files[job.index], store = state.letterStore;
+  const title = job.files.length > 1 ? `Letter ${job.index + 1} of ${job.files.length}` : "New letter";
+  const current = () => state.letterJob === job && state.letterStore === store;
+  state.letterJob = job;
+  openEditor("finances", title, '<p class="empty" role="status">Reading the letter…</p>');
+  let text = "", problem = state.testing ? "Testing mode can't read letters or keep scans. Fill in the details." : "";
+  job.scan = null;
+  try {
+    job.scan = await prepareScan(original);
+    if (!current()) return;
+    text = await store.read(job.scan);
+    if (!text.trim() && !problem) problem = "No text was found. Fill in the details.";
+  } catch (error) {
+    if (!current()) return;
+    if (error instanceof GoogleAuthorizationError) {
+      openEditor("finances", title, actions('<button type="button" class="primary" data-action="letter-retry">Read letter</button>'));
+      throw error;
+    }
+    // Without a usable file or permission there is nothing to fill in.
+    if (!job.scan || error.status === 403) { openEditor("finances", title, letterStuck(job)); throw error; }
+    problem = "The letter could not be read. Fill in the details.";
+  }
+  if (current()) openLetter(job, title, text, problem);
+}
+
+const letterStuck = (job) => actions(`<button type="button" class="primary" data-action="letter-skip">${job.index + 1 < job.files.length ? "Next letter" : "Close"}</button>`);
+
+function revokeScan(job) {
+  if (job?.url) URL.revokeObjectURL(job.url);
+  if (job) job.url = null;
+}
+
+function openLetter(job, title, text, problem) {
+  const found = readLetter(text, state.finances.debts), match = state.finances.debts.find((debt) => debt.id === found.debtId);
+  const number = (name, label, value, required) => `<label>${label} <input name="${name}" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(value)}"${required ? " required" : ""}></label>`;
+  if (job.scan.type.startsWith("image/")) job.url = URL.createObjectURL(job.scan);
+  openEditor("finances", title, `<form data-form="letter-save"><p class="hint">${problem || "Check these against the letter before saving."}</p>
+    ${job.url ? `<img class="letter-scan" src="${job.url}" alt="Scanned letter">` : ""}
+    <label>Debt <select name="debt"><option value="">New debt</option>${state.finances.debts.map((debt) => `<option value="${esc(debt.id)}"${debt === match ? " selected" : ""}>${esc(debt.name)}${debt.account ? ` (${esc(debt.account)})` : ""}</option>`).join("")}</select></label>
+    <label class="new-debt">Company <input type="text" name="name" maxlength="100" value="${esc(found.name)}"></label>
+    <div class="pair">${number("balance", "Total owed", found.balance, true)}${number("minimum", "Minimum payment", found.minimum)}</div>
+    <div class="pair"><label>Letter date <input name="date" type="date" value="${esc(found.date)}" required></label><label>Payment due <input name="dueDate" type="date" value="${esc(found.dueDate)}"></label></div>
+    <div class="pair">${debtTypeField(match?.type || found.type)}${accountField(found.account || match?.account)}</div>
+    ${text.trim() ? `<details class="fold"><summary><span class="row-main">Text from the letter</span></summary><pre class="letter-text">${esc(text.trim())}</pre></details>` : ""}
+    ${actions(saveButton(), '<button type="button" data-action="letter-skip">Skip</button>')}</form>`);
+}
+
+async function saveLetter(form, values) {
+  const job = state.letterJob, store = state.letterStore, dialog = $("#editor-dialog");
+  if (!job) return;
+  const debt = values.debt ? state.finances.debts.find((item) => item.id === values.debt) : null;
+  if (values.debt && !debt) throw new Error("That debt was not found. Refresh finances.");
+  const name = debt ? debt.name : requireText(values.name, "Company", 100);
+  const balance = nonnegativeNumber(values.balance, "Total owed");
+  if (parseDate(values.date) > today()) throw new Error("The letter date can't be in the future.");
+  const details = {
+    minimum: values.minimum === "" ? undefined : nonnegativeNumber(values.minimum, "Minimum payment"),
+    account: values.account.trim() || undefined, type: values.type || undefined, dueDate: values.dueDate,
+  };
+  let newest;
+  dialog.inert = true;
+  try {
+    // Kept on the job so trying again after a failed save doesn't upload the scan twice.
+    job.savedId ??= await store.save(job.scan, `${values.date} ${name}`);
+    if (state.letterStore !== store) return;
+    updateFinances((data) => {
+      let target = data.debts.find((item) => item.id === values.debt);
+      if (!target) data.debts.push(target = { id: crypto.randomUUID(), name, balance, minimum: 0, rate: 0 });
+      newest = applyLetter(target, { id: job.savedId, date: values.date, balance }, details);
+    });
+  } finally { dialog.inert = false; }
+  toast(newest ? `Letter saved to "${name}"` : `Older letter saved. "${name}" keeps its newer balance.`);
+  await nextLetter(job);
+}
+
+async function deleteLetter(debtId, id) {
+  const store = state.letterStore;
+  if (!await ask("Delete this letter?", { detail: "The scan moves to your Google Drive trash. The debt's balance stays the same." }) || state.letterStore !== store) return;
+  await store.remove(id);
+  if (state.letterStore !== store) return;
+  updateFinances((data) => {
+    const debt = data.debts.find((item) => item.id === debtId);
+    if (debt) debt.letters = (debt.letters ?? []).filter((letter) => letter.id !== id);
+  });
+  $(`#editor-body [data-action="letter-delete"][data-id="${CSS.escape(id)}"]`)?.closest("li").remove();
 }
 
 const ordinal = (day) => `${day}${day > 3 && day < 21 ? "th" : ["th", "st", "nd", "rd"][day % 10] || "th"}`;
 
-function openFinance(kind, id = "") {
+function openFinance(kind, id = "", bill = false) {
   if (!state.finances) throw new Error("Finances are not ready. Refresh and try again.");
   const number = (name, label, value) => `<label>${label} <input name="${name}" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(value)}" required></label>`;
   if (kind === "income") {
@@ -1343,14 +1543,16 @@ function openFinance(kind, id = "") {
   const items = kind === "category" ? state.finances.budget.categories : state.finances.debts;
   const item = items.find((entry) => entry.id === id);
   if (id && !item) throw new Error("That item was not found. Refresh finances.");
+  const label = bill || item?.dueDay ? "bill" : kind;
   const fields = kind === "category"
     ? `<div class="pair">${number("planned", "Planned", item?.planned ?? 0)}${number("actual", "Actual", item?.actual ?? 0)}</div>
-      <div class="pair"><label>Day of the month <select name="dueDay"><option value="">No date</option>${Array.from({ length: 31 }, (_, index) => index + 1).map((day) => `<option value="${day}"${item?.dueDay === day ? " selected" : ""}>${ordinal(day)}</option>`).join("")}</select></label>
+      <div class="pair"><label>Day of the month <select name="dueDay"${bill ? " required" : ""}><option value="">${bill ? "Choose a day" : "No date"}</option>${Array.from({ length: 31 }, (_, index) => index + 1).map((day) => `<option value="${day}"${item?.dueDay === day ? " selected" : ""}>${ordinal(day)}</option>`).join("")}</select></label>
       <label>How it's paid <select name="autopay"><option value="">I pay it</option><option value="yes"${item?.autopay ? " selected" : ""}>Comes out automatically</option></select></label></div>
       ${reminderFields(item?.reminder)}`
-    : `${number("balance", "Balance", item?.balance ?? "")}<div class="pair">${number("minimum", "Minimum payment", item?.minimum ?? 0)}${number("rate", "Interest rate (%)", item?.rate ?? 0)}</div>`;
-  openEditor("finances", item ? `Edit ${kind}` : `New ${kind}`, `<form data-form="finance-${kind}" data-id="${esc(id)}"><label>Name <input type="text" name="name" maxlength="100" value="${esc(item?.name || "")}" required></label>${fields}
-    ${actions(saveButton(), item ? deleteButton("Delete", { action: `finance-${kind}-delete`, id }) : "")}</form>`);
+    : `${number("balance", "Balance", item?.balance ?? "")}<div class="pair">${number("minimum", "Minimum payment", item?.minimum ?? 0)}${number("rate", "Interest rate (%)", item?.rate ?? 0)}</div>
+      <div class="pair">${debtTypeField(item?.type)}${accountField(item?.account)}</div><label>Payment due <input name="dueDate" type="date" value="${esc(item?.dueDate || "")}"></label>`;
+  openEditor("finances", item ? `Edit ${label}` : `New ${label}`, `<form data-form="finance-${kind}" data-id="${esc(id)}"><label>Name <input type="text" name="name" maxlength="100" value="${esc(item?.name || "")}" required></label>${fields}
+    ${actions(saveButton(), item ? deleteButton("Delete", { action: `finance-${kind}-delete`, id }) : "")}</form>${kind === "debt" ? letterList(item) : ""}`);
 }
 
 // ---------- Fitness ----------
@@ -1591,6 +1793,7 @@ async function saveFinanceItem(form, values, kind) {
     fields[key] = nonnegativeNumber(values[key], name);
   }
   if (kind === "category") Object.assign(fields, { dueDay: values.dueDay ? Number(values.dueDay) : undefined, autopay: values.autopay === "yes" });
+  else Object.assign(fields, { type: values.type || undefined, account: values.account.trim() || undefined, dueDate: values.dueDate || undefined });
   const changed = kind === "category" && await saveReminder(form, values, fields);
   if (changed === undefined) return;
   updateFinances((data) => {
@@ -1709,6 +1912,7 @@ const forms = {
     finishEditor();
   },
   "finance-category": (form, values) => saveFinanceItem(form, values, "category"),
+  "letter-save": saveLetter,
   "finance-debt": (form, values) => saveFinanceItem(form, values, "debt"),
   "plan-add": (form, values) => {
     const text = planText(values.text);
@@ -1735,8 +1939,9 @@ const forms = {
     await client.task("create", values.list, undefined, taskBody(values));
     if (state.google !== client) return;
     // Clear the live fields, unless something new was typed while saving.
-    const live = $("#tasks-content [data-form='task-create']");
-    if (live?.elements.title.value === values.title) { live.elements.title.value = ""; live.elements.due.value = ""; }
+    for (const { elements } of document.querySelectorAll("[data-form='task-create']")) {
+      if (elements.title.value === values.title) { elements.title.value = ""; elements.due.value = elements.due.defaultValue; }
+    }
     await loadGoogle();
   },
   "task-edit": saveTask,
@@ -2000,7 +2205,7 @@ async function deleteFinance(kind, id) {
   const item = items(state.finances).find((entry) => entry.id === id);
   if (!item) throw new Error("That item was not found. Refresh finances.");
   const client = state.google;
-  if (!await ask(`Delete "${item.name}"?`, { detail: item.reminder ? "Its phone reminder goes too." : "" }) || !client || state.google !== client) return;
+  if (!await ask(`Delete "${item.name}"?`, { detail: item.reminder ? "Its phone reminder goes too." : item.letters?.length ? "Its scanned letters stay in Google Drive." : "" }) || !client || state.google !== client) return;
   if (item.reminder) {
     await removeReminder(client, item.reminder.eventId);
     if (state.google !== client) return;
@@ -2023,6 +2228,8 @@ const handlers = {
   "theme-toggle": () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"),
   "theme-set": ({ value }) => setTheme(value),
   "google-refresh": refreshGoogle,
+  "google-reconnect": () => signIn(state.account),
+  "google-switch": () => signIn(null),
   "google-disconnect": async () => {
     if (state.calendarDeleting) throw new Error("Wait for calendar deletion to finish before signing out.");
     if (hasUnsaved() && !await ask("Discard unsaved changes and sign out?", { confirm: "Sign out" })) return;
@@ -2198,9 +2405,24 @@ const handlers = {
 
   "finance-tab": ({ value }) => { state.financeTab = value; renderFinances(); },
   "finance-income": () => openFinance("income"),
+  "finance-paid": ({ kind, id }) => updateFinances((data) => {
+    const item = (kind === "category" ? data.budget.categories : data.debts).find((entry) => entry.id === id);
+    if (!item) throw new Error("That item was not found. Refresh finances.");
+    togglePaid(item, today());
+  }),
+  "finance-bill-add": () => openFinance("category", "", true),
   "finance-category-add": () => openFinance("category"),
   "finance-category-edit": ({ id }) => openFinance("category", id),
   "finance-category-delete": ({ id }) => deleteFinance("category", id),
+  "letters-add": () => $("#letter-files").click(),
+  "letter-retry": () => {
+    const job = state.letterJob;
+    if (!job) return undefined;
+    job.index -= 1;
+    return nextLetter(job);
+  },
+  "letter-skip": () => state.letterJob && nextLetter(state.letterJob),
+  "letter-delete": ({ debt, id }) => deleteLetter(debt, id),
   "finance-debt-add": () => openFinance("debt"),
   "finance-debt-edit": ({ id }) => openFinance("debt", id),
   "finance-debt-delete": ({ id }) => deleteFinance("debt", id),
@@ -2264,8 +2486,18 @@ for (const dialog of document.querySelectorAll("dialog")) {
   }
 }
 installPicker();
+$("#letter-files").addEventListener("change", (event) => {
+  const files = [...event.target.files];
+  event.target.value = "";
+  run(() => startLetters(files));
+});
 $("#editor-dialog").addEventListener("close", () => {
-  const key = state.openerKey;
+  const key = state.openerKey, job = state.letterJob;
+  if (job) {
+    state.letterJob = null;
+    revokeScan(job);
+    if (state.google) toast(`${plural(job.files.length - job.index, "letter")} not added`);
+  }
   Object.assign(state, { editor: null, afterEditor: null, openerKey: null });
   $("#editor-body").replaceChildren();
   // The button that opened the editor may have been redrawn while it was open.
@@ -2277,6 +2509,12 @@ $("#session-dialog").addEventListener("close", () => { stopSessionClock(); state
 
 $("#editor-body").addEventListener("change", (event) => {
   const { target } = event, form = target.closest("form"), week = target.closest(".week-meals");
+  if (form?.dataset.form === "letter-save" && target.name === "debt") {
+    const { type, account } = state.finances.debts.find((debt) => debt.id === target.value) ?? {};
+    if (type) form.elements.type.value = type;
+    if (account) form.elements.account.value = account;
+    return;
+  }
   if (week) {
     const everyDay = week.querySelector("[data-every-day]");
     if (target === everyDay) for (const select of week.querySelectorAll("select[name]")) select.value = target.value === "none" ? "" : target.value;
@@ -2309,33 +2547,59 @@ window.addEventListener("beforeunload", (event) => { if (state.google && hasUnsa
 window.addEventListener("hashchange", () => { if (Object.hasOwn(VIEWS, location.hash.slice(1)) || !location.hash) showView(); });
 $(".skip-link").addEventListener("click", (event) => { event.preventDefault(); $("#main").focus(); });
 
-$("#google-connect").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const buttons = [event.currentTarget.querySelector("button"), $("#test-mode-button")];
-  const setDisabled = (disabled) => { for (const button of buttons) button.disabled = disabled; };
+function signIn(account) {
+  const reconnecting = state.google, buttons = () => document.querySelectorAll("#google-connect button, #test-mode-button, [data-action='google-switch'], [data-action='google-reconnect']");
+  const setDisabled = (disabled) => { for (const button of buttons()) button.disabled = disabled; };
   setDisabled(true);
   try {
-    if (!globalThis.google?.accounts?.oauth2) throw new Error("Google sign-in did not load. Check your connection and reload.");
-    const client = globalThis.google.accounts.oauth2.initTokenClient({
-      client_id: CLIENT_ID, scope: SCOPES.join(" "),
-      callback: async (response) => {
-        setDisabled(false);
-        await run(async () => {
-          if (response.error || !response.access_token || !Number.isFinite(response.expires_in) || response.expires_in <= 0 || !globalThis.google.accounts.oauth2.hasGrantedAllScopes(response, ...SCOPES)) throw new Error("Google did not grant all required permissions.");
-          const expiresAt = Date.now() + response.expires_in * 1000;
-          localStorage.setItem(SESSION_KEY, JSON.stringify({ token: response.access_token, expiresAt }));
-          sessionStorage.removeItem(SESSION_KEY);
-          await connectGoogle(response.access_token, expiresAt);
-        });
-      },
+    const oauth = globalThis.google?.accounts?.oauth2;
+    if (!oauth) throw new Error("Google sign-in did not load. Check your connection and reload.");
+    oauth.initTokenClient({
+      client_id: CLIENT_ID, ...signInOptions(account),
+      callback: (response) => run(async () => {
+        try { await finishSignIn(response, reconnecting, () => setDisabled(false)); } finally { setDisabled(false); }
+      }),
       error_callback: () => { setDisabled(false); fail(new Error("Google sign-in was interrupted or blocked.")); },
-    });
-    client.requestAccessToken({ prompt: "select_account" });
+    }).requestAccessToken();
   } catch (error) { setDisabled(false); fail(error); }
+}
+
+async function finishSignIn(response, reconnecting, done) {
+  const { hasGrantedAllScopes } = globalThis.google.accounts.oauth2;
+  if (response.error || !response.access_token || !Number.isFinite(Number(response.expires_in)) || Number(response.expires_in) <= 0 || !hasGrantedAllScopes(response, ...SCOPES)) throw new Error("Google did not grant all required permissions.");
+  const expiresAt = Date.now() + Number(response.expires_in) * 1000;
+  let user;
+  try { ({ user } = await new GoogleClient(response.access_token, Number(response.expires_in)).request(ABOUT)); } catch {
+    throw new Error("Google sign-in could not be checked. Try again.");
+  }
+  // Signed out, or signed in another way, while Google's window was open.
+  if (state.google !== reconnecting) return;
+  if (!user?.permissionId) throw new Error("Google Drive did not identify this account, so sync is unavailable.");
+  if (state.account && user.permissionId !== state.account.id) {
+    throw new Error(`That's a different Google account. Reconnect with ${state.account.email || "the same one"}, or sign out to switch.`);
+  }
+  const account = { id: user.permissionId, email: user.emailAddress ?? "", letters: hasGrantedAllScopes(response, LETTERS_SCOPE) };
+  const session = { token: response.access_token, expiresAt, account: account.id };
+  localStorage.setItem(ACCOUNT_KEY, JSON.stringify(account));
+  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  sessionStorage.removeItem(SESSION_KEY);
+  done();
+  if (!reconnecting) { await connectGoogle(session.token, expiresAt); return; }
+  state.account = account;
+  await resumeGoogle(session);
+}
+
+$("#google-connect").addEventListener("submit", (event) => {
+  event.preventDefault();
+  signIn(readAccount(localStorage));
 });
 
 window.addEventListener("storage", (event) => {
   if (event.storageArea !== localStorage || (event.key !== SESSION_KEY && event.key !== null) || !state.google || state.testing) return;
+  const session = event.key === null ? null : sessionFor(event.newValue, state.account);
+  if (session) { run(() => resumeGoogle(session)); return; }
+  // The session only ran out; signing out removes the account too.
+  if (event.newValue === null && readAccount(localStorage)) return;
   const dirty = hasUnsaved(), calendarInterrupted = state.calendarDeleting;
   disconnectGoogle(false);
   notice("Google session changed in another tab. Reload to reconnect." +
@@ -2354,13 +2618,12 @@ function refreshDay() {
   renderTasks();
   renderCalendar();
   renderPlanner();
-  run(loadGoogle);
+  renderFinances();
+  if (!state.expired) run(loadGoogle);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshDay(); });
 
-setInterval(() => {
-  if (!state.google) return;
-  if (!document.hidden) refreshDay();
+function syncStores() {
   for (const [store, repo, key, sync, load] of [
     ["planner", "plannerRepo", "plannerKey", syncPlanner, loadPlanner], ["food", "foodRepo", "foodKey", syncFood, () => loadFood({ quiet: true })],
     ["finances", "financeRepo", "financesKey", syncFinances, () => loadFinances({ quiet: true })], ["fitness", "fitnessRepo", "fitnessKey", syncFitness, loadFitness],
@@ -2370,6 +2633,12 @@ setInterval(() => {
     if (state[STORES[store].pending]) sync().catch((error) => { if (state.google === client) backgroundFail(store, error); });
     else if (!document.hidden && !editorOpen(store)) load().catch((error) => { if (state.google === client) backgroundFail(store, error); });
   }
+}
+
+setInterval(() => {
+  if (!state.google) return;
+  if (!document.hidden) refreshDay();
+  if (!state.expired) syncStores();
 }, 120000);
 
 // ---------- Start ----------
@@ -2377,6 +2646,7 @@ setInterval(() => {
 for (const element of document.querySelectorAll("[data-preview-version]")) element.textContent = LOCAL_HOST ? versionText() : "";
 $("#test-mode-button").hidden = !LOCAL_HOST;
 try {
+  renderLogin();
   const theme = localStorage.getItem(THEME_KEY);
   applyTheme(theme === "light" ? "light" : "dark");
   sessionStorage.removeItem("jarvis-github");

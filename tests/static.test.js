@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DriveFoodRepository, FoodRepository, applyFoodChange, validateFood } from "../src/food.js";
-import { GoogleAuthorizationError, GoogleClient, SESSION_KEY, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, parseDate, readGoogleSession, recurringDeletionTargets, suggestTask } from "../src/google.js";
+import { ACCOUNT_KEY, GoogleAuthorizationError, GoogleClient, LETTERS_SCOPE, SESSION_KEY, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, parseDate, readAccount, readGoogleSession, recurringDeletionTargets, sessionFor, signInOptions, suggestTask } from "../src/google.js";
 import { importRecipe } from "../src/recipe-import.js";
 import { TODAY_CARDS, moveCard, readCards } from "../src/layout.js";
-import { DriveFinancesRepository, addPlanItem, emptyFinances, fiveYearPlanText, formatPlan, nextDueDate, parsePlan, planYear, validateFinances, billEvent, nextReminder, syncBillEvent } from "../src/finances.js";
+import { DriveFinancesRepository, addPlanItem, emptyFinances, fiveYearPlanText, formatPlan, billStatus, isPaid, recurringBills, togglePaid, nextDueDate, parsePlan, planYear, validateFinances, billEvent, nextReminder, syncBillEvent } from "../src/finances.js";
+import { debtDue } from "../src/finances.js";
+import { DriveLetterStore, applyLetter, groupDebts, readLetter } from "../src/letters.js";
 import { DriveFitnessRepository, applyFitnessChange, emptyFitness, validateFitness } from "../src/fitness.js";
 import { DEFAULT_REST_SECONDS, GuidedWorkout } from "../src/guided-workout.js";
 import { putReminder, readTaskEvent, reminderTime, removeReminder, taskEvent, taskEventId } from "../src/reminders.js";
@@ -661,6 +663,47 @@ test("expired and revoked Google authorizations identify their client", async ()
   await assert.rejects(revoked.request("https://example.com"), (error) => error instanceof GoogleAuthorizationError && error.client === revoked);
 });
 
+test("a renewed Google client retries a request refused with its old token", async () => {
+  const sent = [];
+  const client = new GoogleClient("old", 60, async (url, options) => {
+    sent.push(options.headers.Authorization);
+    if (sent.length > 1) return new Response('{"ok":true}');
+    client.renew("new", 60);
+    return new Response(null, { status: 401 });
+  });
+  assert.deepEqual(await client.request("https://example.com", { method: "PATCH", body: "{}" }), { ok: true });
+  assert.deepEqual(sent, ["Bearer old", "Bearer new"]);
+  const expired = new GoogleClient("old", 0, async () => new Response("{}"));
+  expired.renew("new", 60);
+  assert.deepEqual(await expired.request("https://example.com"), {});
+});
+
+test("a remembered account skips the chooser and only asks again for granted access", () => {
+  const storage = memoryStorage();
+  assert.equal(readAccount(storage), null);
+  for (const raw of ["{", "null", '{"id":1}']) { storage.setItem(ACCOUNT_KEY, raw); assert.equal(readAccount(storage), null); }
+  const account = { id: "p", email: "a@example.com", letters: false };
+  storage.setItem(ACCOUNT_KEY, JSON.stringify(account));
+  assert.deepEqual(readAccount(storage), account);
+  const first = signInOptions(null), again = signInOptions(account);
+  assert.equal(first.prompt, "select_account");
+  assert.ok(first.scope.includes(LETTERS_SCOPE) && !("login_hint" in first));
+  assert.equal(again.prompt, "");
+  assert.equal(again.login_hint, "a@example.com");
+  assert.ok(!again.scope.includes(LETTERS_SCOPE));
+  assert.ok(signInOptions({ ...account, letters: true }).scope.includes(LETTERS_SCOPE));
+});
+
+test("another tab's session is used only when valid and for the same account", () => {
+  const session = { token: "t", expiresAt: 2000, account: "p" }, raw = JSON.stringify(session);
+  assert.deepEqual(sessionFor(raw, { id: "p" }, 1000), session);
+  assert.equal(sessionFor(raw, { id: "q" }, 1000), null);
+  assert.equal(sessionFor(raw, null, 1000), null);
+  assert.equal(sessionFor(raw, { id: "p" }, 2000), null);
+  assert.equal(sessionFor("{", { id: "p" }, 1000), null);
+  assert.equal(sessionFor(null, { id: "p" }, 1000), null);
+});
+
 test("Google sessions persist across tabs and migrate a valid legacy tab session", () => {
   const storage = memoryStorage(), legacy = memoryStorage();
   const session = { token: "token", expiresAt: 2000 };
@@ -838,6 +881,121 @@ test("budget dates roll over monthly and are validated", () => {
     Object.assign(copy.budget.categories[0], bad);
     assert.throws(() => validateFinances(copy), /invalid budget category/);
   }
+});
+
+test("paid items reset each month and unpaid bills become overdue", () => {
+  const now = new Date(2027, 0, 10), bill = { id: "a", name: "Rent", planned: 1, actual: 0, dueDay: 31, autopay: false };
+  const status = (item, at) => { const { paid, due, late } = billStatus(item, at); return [paid, localDate(due), late]; };
+  assert.deepEqual(status(bill, now), [false, "2027-01-31", false]);
+  togglePaid(bill, now);
+  assert.equal(bill.paid, "2027-01");
+  assert.deepEqual(status(bill, now), [true, "2027-02-28", false]);
+  assert.equal(isPaid(bill, new Date(2027, 1, 1)), false, "a new month starts unpaid");
+  togglePaid(bill, now);
+  assert.equal("paid" in bill, false);
+  assert.deepEqual(status({ ...bill, dueDay: 5 }, now), [false, "2027-01-05", true]);
+  assert.equal(billStatus({ ...bill, dueDay: 10 }, new Date(2027, 0, 10, 18)).late, false, "not overdue on the day");
+  assert.equal(billStatus({ ...bill, dueDay: 5, autopay: true }, now).late, false);
+  assert.deepEqual(status({ ...bill, dueDay: 5, paid: "2026-12" }, new Date(2026, 11, 20)), [true, "2027-01-05", false]);
+  const data = emptyFinances(2027);
+  data.budget.categories.push({ ...bill, paid: "2027-01" }, { ...bill, id: "b", dueDay: undefined }, { ...bill, id: "c", dueDay: 2 });
+  data.debts.push({ id: "d", name: "Card", balance: 1, minimum: 1, rate: 1, paid: "2027-01" });
+  validateFinances(data);
+  assert.deepEqual(recurringBills(data).map((item) => item.id), ["c", "a"]);
+  for (const list of ["categories", "debts"]) for (const paid of [true, "2027-13", "", null]) {
+    const copy = structuredClone(data);
+    (list === "debts" ? copy.debts : copy.budget.categories)[0].paid = paid;
+    assert.throws(() => validateFinances(copy), /invalid (?:budget category|debt)/);
+  }
+});
+
+test("the Tasks card is added under the calendar for people with saved cards", () => {
+  const saved = readCards(JSON.stringify([{ id: "schedule", visible: true }, { id: "calendar", visible: true }, { id: "focus", visible: true }]));
+  assert.deepEqual(saved[saved.findIndex((card) => card.id === "calendar") + 1], { id: "tasks", visible: true });
+});
+
+const LETTERS = {
+  collection: `Northway Recovery LLC
+PO Box 1234
+Springfield, IL 62701
+
+Date: December 12, 2026
+To: Sample Person
+
+Northway Recovery LLC is a debt collector. We are trying to collect a debt that you owe to Lakeside Bank.
+Account number: XXXX-XXXX-4821
+As of June 1, 2026, you owed: $1,100.00
+You were charged this amount in interest: + $75.50
+Total amount of the debt now: $1,175.50
+Respond by January 20, 2027`,
+  card: `LAKESIDE BANK
+Credit Card Statement
+Statement Date 12/05/26
+Account ending in 9930
+Previous Balance $2,300.00
+New Balance
+$2,412.37
+Minimum Payment Due: $48.00
+Payment Due Date: 01/02/2027
+Credit Limit $5,000`,
+};
+
+test("letter text suggests the details of a debt and leaves unknown ones blank", () => {
+  const now = new Date(2027, 0, 1);
+  assert.deepEqual(readLetter(LETTERS.collection, [], now), { debtId: "", name: "Northway Recovery LLC", type: "Collections", account: "4821", balance: "1175.5", minimum: "", dueDate: "2027-01-20", date: "2026-12-12" });
+  assert.deepEqual(readLetter(LETTERS.card, [], now), { debtId: "", name: "LAKESIDE BANK", type: "Credit card", account: "9930", balance: "2412.37", minimum: "48", dueDate: "2027-01-02", date: "2026-12-05" });
+  const blank = readLetter("Hello there", [], now);
+  assert.deepEqual([blank.balance, blank.minimum, blank.date, blank.dueDate, blank.account, blank.type], ["", "", "", "", "", ""]);
+  assert.equal(readLetter("Minimum payment due $35.00", [], now).balance, "", "a payment is never offered as the total owed");
+  assert.equal(readLetter("", [], now).name, "");
+});
+
+test("letters match a debt by account, then by name, but never across account numbers", () => {
+  const now = new Date(2027, 0, 1), match = (debts) => readLetter(LETTERS.card, debts, now).debtId;
+  assert.equal(match([{ id: "a", name: "Visa", account: "9930" }, { id: "b", name: "Lakeside Bank" }]), "a");
+  assert.equal(match([{ id: "b", name: "Lakeside Bank" }]), "b");
+  assert.equal(match([{ id: "b", name: "Lakeside Bank", account: "1111" }]), "");
+  assert.equal(match([{ id: "b", name: "Side" }]), "");
+});
+
+test("only the newest letter sets a debt's balance, and totals count each debt once", () => {
+  const debt = { id: "d", name: "Card", balance: 0, minimum: 0, rate: 20 };
+  assert.equal(applyLetter(debt, { id: "1", date: "2026-12-05", balance: 900 }, { minimum: 30, account: "9930", type: "Credit card", dueDate: "2027-01-02" }), true);
+  assert.equal(applyLetter(debt, { id: "2", date: "2026-11-05", balance: 1000 }, { minimum: 99, dueDate: "2026-12-02" }), false);
+  assert.deepEqual([debt.balance, debt.minimum, debt.dueDate, debt.letters.map((letter) => letter.id)], [900, 30, "2027-01-02", ["1", "2"]]);
+  const now = new Date(2027, 0, 10);
+  assert.deepEqual(debtDue(debt, now), { day: "2027-01-02", late: true });
+  assert.equal(debtDue({ ...debt, paid: "2027-01" }, now), null);
+  assert.deepEqual(groupDebts([debt, { ...debt, type: undefined, balance: 50 }, { ...debt, type: "Medical", balance: 2000 }]).map(({ type, total }) => [type, total]), [["Medical", 2000], ["Credit card", 900], ["Not sorted", 50]]);
+  const data = emptyFinances(2027);
+  data.debts.push(debt);
+  validateFinances(data);
+  for (const bad of [{ type: "Nope" }, { account: "12345" }, { dueDate: "soon" }, { letters: [{ id: "", date: "2027-01-01", balance: 1 }] }]) {
+    assert.throws(() => validateFinances({ ...data, debts: [{ ...debt, ...bad }] }), /invalid debt/);
+  }
+});
+
+test("letter scans are read through a temporary document that is always deleted", async () => {
+  const calls = [];
+  let exportStatus = 200;
+  const client = new GoogleClient("token", 3600, async (url, { method = "GET", body }) => {
+    calls.push(`${method} ${url.replace("https://www.googleapis.com/", "").split("?")[0]}`);
+    if (url.includes("/export")) return new Response("Letter text", { status: exportStatus });
+    if (method === "DELETE") return new Response(null, { status: 204 });
+    if (url.includes("/upload/")) return Response.json({ id: (await body.text()).includes("google-apps.document") ? "temp" : "scan" });
+    return Response.json(method === "GET" ? { files: [] } : { id: "folder" });
+  });
+  const store = new DriveLetterStore(client), file = new Blob(["x"], { type: "application/pdf" });
+  const reading = ["POST upload/drive/v3/files", "GET drive/v3/files/temp/export", "DELETE drive/v3/files/temp"];
+  assert.equal(await store.read(file), "Letter text");
+  assert.deepEqual(calls.splice(0), reading);
+  exportStatus = 500;
+  await assert.rejects(store.read(file), /500/);
+  assert.deepEqual(calls.splice(0), reading);
+  assert.equal(await store.save(file, "2027-01-01 Card"), "scan");
+  assert.deepEqual(calls, ["GET drive/v3/files", "POST drive/v3/files", "POST upload/drive/v3/files"]);
+  const refused = new DriveLetterStore(new GoogleClient("token", 3600, async () => new Response("", { status: 403 })));
+  await assert.rejects(refused.read(file), /sign in again/);
 });
 
 test("automatic sessions fill missing durations, run hands-free and catch up after sleeping", () => {
