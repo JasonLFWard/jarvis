@@ -1,5 +1,5 @@
 import { DriveFoodRepository, applyFoodChange, emptyFood, validateFood, validUrl } from "./food.js";
-import { ABOUT, ACCOUNT_KEY, CLIENT_ID, GoogleAuthorizationError, GoogleClient, LETTERS_SCOPE, SCOPES, SESSION_KEY, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, monday, parseDate, readAccount, readGoogleSession, recurringDeletionTargets, suggestTask, sessionFor, signInOptions } from "./google.js";
+import { ABOUT, ACCOUNT_KEY, CLIENT_ID, GoogleAuthorizationError, GoogleClient, LETTERS_SCOPE, SCOPES, SESSION_KEY, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, monday, parseDate, readAccount, readGoogleSession, recurringDeletionTargets, sessionFor, signInOptions } from "./google.js";
 import { importRecipe } from "./recipe-import.js";
 import { TODAY_CARDS, moveCard, readCards } from "./layout.js";
 import { DriveFinancesRepository, addPlanItem, billStatus, debtDue, emptyFinances, fiveYearPlanText, formatPlan, isPaid, nextReminder, oneTimeBills, parsePlan, planYear, recurringBills, syncBillEvent, togglePaid, validateFinances } from "./finances.js";
@@ -13,6 +13,7 @@ import { previewRevision } from "./version.js";
 import { DrivePlannerRepository, emptyPlanner, routineEvent, validatePlanner } from "./planner.js";
 import { BUILT_IN, DriveHabitsRepository, MAX_LEVELS, MAX_NOTE, QUALITY, daysInMonth, emptyHabits, entryText, levelFor, levelName, maxValue, orphanedDays, readLevels, saveTracker, setEntry, setNote, starterLevels, validateHabits } from "./habits.js";
 import { installPicker } from "./picker.js";
+import { rankUpcoming, upcomingList } from "./upcoming.js";
 import { $, ask, check, esc, icon, iconButton, isDirty, renderInto, segmented, toast } from "./ui.js";
 
 const THEME_KEY = "jarvis-theme";
@@ -45,7 +46,7 @@ const freshData = () => ({
   habitsRepo: null, habits: null, habitsSha: null, habitsBusy: false, habitsKey: null, pendingHabits: null,
   routineTab: "routines", habitId: "mood", habitYear: today().getFullYear(),
   guidedWorkout: null, guidedTimer: null, layoutKey: null, cards: readCards(null),
-  lists: [], events: [], todayEvents: [], day: localDate(today()), taskBusy: new Set(), taskReminders: new Map(), reminderCleanup: null,
+  lists: [], events: [], todayEvents: [], tomorrowEvents: [], day: localDate(today()), taskBusy: new Set(), taskReminders: new Map(), reminderCleanup: null,
   taskList: "", taskSelecting: false, taskSelection: new Set(),
   calendarSelecting: false, calendarSelection: new Map(), calendarDeleting: false, calendarLoadId: 0,
   view: "week", selected: today(), week: monday(today()), foodTab: "plan", financeTab: "budget",
@@ -339,14 +340,14 @@ async function loadGoogle() {
   const google = state.google;
   const loadId = ++state.calendarLoadId;
   const window = calendarWindow(state.view, state.selected);
-  const current = today();
-  const [lists, events, reminders, todayEvents] = await Promise.all([
+  const current = today(), tomorrow = addDays(current, 1), until = addDays(current, 2);
+  const [lists, events, reminders, nearEvents] = await Promise.all([
     google.loadTasks(),
     google.loadEvents(window.start, window.end),
     google.loadTaskReminders(),
-    current >= window.start && current < window.end
+    current >= window.start && until <= window.end
       ? Promise.resolve(null)
-      : google.loadEvents(current, addDays(current, 1)),
+      : google.loadEvents(current, until),
   ]);
   if (state.google !== google || state.calendarLoadId !== loadId) return;
   // A finished task shouldn't notify, wherever it was completed.
@@ -358,7 +359,9 @@ async function loadGoogle() {
   state.lists = lists;
   state.events = events.filter(kept);
   for (const event of events) if (state.calendarSelection.has(event.id)) state.calendarSelection.set(event.id, event);
-  state.todayEvents = groupEvents((todayEvents || events).filter(kept), current, addDays(current, 1))[localDate(current)];
+  const near = groupEvents((nearEvents || events).filter(kept), current, until);
+  state.todayEvents = near[localDate(current)];
+  state.tomorrowEvents = near[localDate(tomorrow)];
   state.googleReady = true;
   renderTasks();
   renderCalendar();
@@ -916,13 +919,23 @@ function focusCard() {
   if (!state.googleReady || !state.planner) return '<p class="empty">Loading…</p>';
   const chosen = todaysPriorities();
   const firstOpen = chosen.find((ref) => { const { task } = findTask(ref); return task && task.status !== "completed"; });
-  const suggestion = suggestTask(state.lists);
+  const time = new Date();
+  // A task's phone reminder is also a calendar event; the task itself is already listed.
+  const ranked = rankUpcoming(state.lists, [...state.todayEvents, ...state.tomorrowEvents].filter((event) => !state.taskReminders.has(event.id)), time);
   const focused = state.focus?.session && findTask(state.focus.session).task ? state.focus.session : null;
-  const ref = focused || firstOpen || (suggestion && { listId: suggestion.listId, taskId: suggestion.taskId });
-  const { list, task } = ref ? findTask(ref) : {};
+  const soon = ranked.find((item) => item.soon);
+  const suggestion = ranked.find((item) => item.task || item.day === localDate(time));
+  const lead = focused || (!soon && firstOpen);
+  const top = lead ? findTask(lead) : soon || suggestion || {};
+  const { list, task, event } = top;
+  const ref = task && { listId: list.id, taskId: task.id };
   const cleared = chosen.length && !firstOpen;
-  const now = task
-    ? `<p class="eyebrow">${focused || firstOpen ? "Now" : cleared ? "Top three done. Next up" : "Next up"}</p>
+  const now = event
+    ? `<p class="eyebrow">${top.started ? "Now" : top.soon ? "Starting soon" : "Next up"}</p>
+      <h2 class="focus-title">${esc(event.summary || "Untitled event")}</h2><p class="meta">${esc(`${clock(new Date(event.start.dateTime))} to ${clock(new Date(event.end.dateTime))}`)}</p>
+      <div class="focus-actions"><button type="button" class="primary large" data-action="event-edit" data-id="${esc(event.id)}" data-key="focus-event">${icon("calendar")}Open event</button></div>`
+    : task
+    ? `<p class="eyebrow">${lead ? "Now" : cleared ? "Top three done. Next up" : "Next up"}</p>
       <h2 class="focus-title">${esc(task.title || "Untitled task")}</h2><p class="meta">${taskMeta(list, task)}</p>
       <div class="focus-actions"><button type="button" class="primary large" data-action="task-toggle" data-list="${esc(ref.listId)}" data-id="${esc(ref.taskId)}" data-key="focus-done">${icon("check")}Done</button>
         <button type="button" class="large" data-action="focus-open" data-list="${esc(ref.listId)}" data-id="${esc(ref.taskId)}" data-key="focus-start">${icon("timer")}Focus</button></div>`
@@ -932,9 +945,20 @@ function focusCard() {
     return `<li class="row${done ? " done" : ""}">${check(done, `Complete ${title}`, { action: "task-toggle", list: item.listId, id: item.taskId, key: `top:${item.taskId}` })}
       <span class="row-main">${esc(title)}</span>${index ? iconButton("up", `Move ${title} up`, { action: "priority-up", list: item.listId, id: item.taskId, key: `top-up:${item.taskId}` }) : ""}${iconButton("close", `Remove ${title} from top three`, { action: "priority-remove", list: item.listId, id: item.taskId, key: `top-remove:${item.taskId}` })}</li>`;
   }).join("");
+  const upcoming = upcomingList(ranked.filter((item) => item.event ? item.event !== event
+    : item.task !== task && !chosen.some((entry) => entry.listId === item.list.id && entry.taskId === item.task.id)), time);
   return `<div class="focus-now">${now}</div>
     <div class="focus-list"><h3>Top three</h3><ul class="rows">${rows}${chosen.length < 3
-      ? `<li><button type="button" class="row-add" data-action="priority-pick" data-key="priority-pick">${icon("plus")}${chosen.length ? "Add another" : "Choose what matters today"}</button></li>` : ""}</ul></div>`;
+      ? `<li><button type="button" class="row-add" data-action="priority-pick" data-key="priority-pick">${icon("plus")}${chosen.length ? "Add another" : "Choose what matters today"}</button></li>` : ""}</ul></div>
+    <div class="focus-next"><h3>Upcoming</h3>${upcoming.length ? `<ul class="rows">${upcoming.map((item) => item.event ? upcomingEvent(item) : taskRow(item.list, item.task, "", false, "next-")).join("")}</ul>`
+      : '<p class="empty">Nothing else coming up.</p>'}</div>`;
+}
+
+function upcomingEvent({ event, day, started }) {
+  const when = started ? `<span class="late">Now</span><span>until ${esc(clock(new Date(event.end.dateTime)))}</span>`
+    : `<span>${day === localDate(today()) ? "Today" : "Tomorrow"}, ${esc(clock(new Date(event.start.dateTime)))}</span>`;
+  return `<li class="row"${colorStyle(event.colorId)}><span class="event-mark">${icon("calendar")}</span>
+    <button type="button" class="row-open" data-action="event-edit" data-id="${esc(event.id)}" data-key="next-event:${esc(event.id)}"><span class="row-main">${esc(event.summary || "Untitled event")}</span><span class="meta">${when}</span></button></li>`;
 }
 
 const allDay = (event) => Boolean(event.start.date);
@@ -1065,16 +1089,17 @@ function openPriorityPicker() {
 
 // ---------- Tasks ----------
 
-function taskRow(list, task, group, selecting = state.taskSelecting) {
+// The same task can be in two Today cards, so the second one prefixes its keys.
+function taskRow(list, task, group, selecting = state.taskSelecting, prefix = "") {
   const done = task.status === "completed", title = task.title || "Untitled task";
   const ids = { list: list.id, id: task.id };
   const selected = state.taskSelection.has(taskKey(list.id, task.id));
   if (selecting) {
     return `<li class="row selectable">${check(selected, `Select ${title}`, { action: "task-select", ...ids, key: `task:${task.id}` })}<span class="row-main">${esc(title)}</span><span class="meta">${taskMeta(list, task, group)}</span></li>`;
   }
-  return `<li class="row${done ? " done" : ""}">${check(done, `Complete ${title}`, { action: "task-toggle", ...ids, key: `task:${task.id}` })}
-    <button type="button" class="row-open" data-action="task-edit" data-list="${esc(list.id)}" data-id="${esc(task.id)}" data-key="task-open:${esc(task.id)}"><span class="row-main">${esc(title)}</span><span class="meta">${taskMeta(list, task, group)}</span></button>
-    ${done ? iconButton("close", `Clear ${title}`, { action: "task-clear", ...ids, key: `task-clear:${task.id}` }) : iconButton("timer", `Focus on ${title}`, { action: "focus-open", ...ids, key: `task-focus:${task.id}` })}</li>`;
+  return `<li class="row${done ? " done" : ""}">${check(done, `Complete ${title}`, { action: "task-toggle", ...ids, key: `${prefix}task:${task.id}` })}
+    <button type="button" class="row-open" data-action="task-edit" data-list="${esc(list.id)}" data-id="${esc(task.id)}" data-key="${prefix}task-open:${esc(task.id)}"><span class="row-main">${esc(title)}</span><span class="meta">${taskMeta(list, task, group)}</span></button>
+    ${done ? iconButton("close", `Clear ${title}`, { action: "task-clear", ...ids, key: `task-clear:${task.id}` }) : iconButton("timer", `Focus on ${title}`, { action: "focus-open", ...ids, key: `${prefix}task-focus:${task.id}` })}</li>`;
 }
 
 function renderTasks() {
@@ -1549,19 +1574,28 @@ function saveHabitLog(form, values) {
   finishEditor();
 }
 
+const daysField = (legend, days = []) => `<fieldset class="days"><legend>${legend}</legend><div>${DAY_LABELS.map((label, index) => `<label><input type="checkbox" name="day" value="${index}"${days.includes(index) ? " checked" : ""}><span>${label}</span></label>`).join("")}</div></fieldset>`;
+
+function checkedDays(form) {
+  const days = [...form.querySelectorAll("input[name='day']:checked")].map((input) => Number(input.value));
+  if (!days.length) throw new Error("Choose at least one day.");
+  return days;
+}
+
 function openRoutine(action, id = "") {
   const routine = action === "add" ? null : state.planner?.routines.find((item) => item.id === id);
   if (action !== "add" && !routine) throw new Error("Routine not found. Refresh and try again.");
   if (action === "export") {
     openEditor("planner", `Export ${routine.name}`, `<form data-form="routine-export" data-id="${esc(id)}">
+      ${daysField("Repeats every week on", routine.days)}
       <label>Start on or after <input name="startDate" type="date" value="${localDate(today())}" required></label>
-      <p class="hint">Adds a new weekly series each time you export. Later routine edits won't change it.</p>
+      <p class="hint">Keeps repeating until you delete it. Exporting again adds a second copy.</p>
       ${actions(saveButton("Add to calendar", "plus"))}</form>`);
     return;
   }
   openEditor("planner", routine ? "Edit routine" : "New routine", `<form data-form="routine-${action}" data-id="${esc(id)}">
     <label>Name <input type="text" name="name" maxlength="200" value="${esc(routine?.name || "")}" required></label>
-    <fieldset class="days"><legend>Days</legend><div>${DAY_LABELS.map((label, index) => `<label><input type="checkbox" name="day" value="${index}"${routine?.days.includes(index) ? " checked" : ""}><span>${label}</span></label>`).join("")}</div></fieldset>
+    ${daysField("Days", routine?.days)}
     <div class="pair"><label>Starts <input name="start" type="time" value="${esc(routine?.start || "09:00")}" required></label>
     <label>Ends <input name="end" type="time" value="${esc(routine?.end || "10:00")}" required></label></div>
     <label>Steps, one per line <textarea name="steps" rows="5" maxlength="10050">${esc(routine?.steps.join("\n") || "")}</textarea></label>
@@ -2155,12 +2189,11 @@ async function saveEvent(form, values) {
   await loadGoogle();
 }
 
-const findEvent = (id) => state.events.find((event) => event.id === id) || state.todayEvents.find((event) => event.id === id);
+const findEvent = (id) => [...state.events, ...state.todayEvents, ...state.tomorrowEvents].find((event) => event.id === id);
 
 function saveRoutine(form, values) {
   const id = form.dataset.id;
-  const days = [...form.querySelectorAll("input[name='day']:checked")].map((input) => Number(input.value));
-  if (!days.length) throw new Error("Choose at least one day.");
+  const days = checkedDays(form);
   const steps = String(values.steps || "").split(/\r?\n/).map((step) => step.trim()).filter(Boolean);
   if (steps.length > 50 || steps.some((step) => step.length > 200)) throw new Error("Use at most 50 checklist steps, each at most 200 characters.");
   if (values.start === values.end) throw new Error("Start and end times must be different.");
@@ -2296,9 +2329,12 @@ const forms = {
   "routine-export": async (form, values) => {
     const routine = state.planner?.routines.find((item) => item.id === form.dataset.id);
     if (!routine) throw new Error("Routine not found. Refresh and try again.");
-    const body = routineEvent(routine, values.startDate, Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const days = checkedDays(form), body = routineEvent({ ...routine, days }, values.startDate, deviceTimeZone());
+    const first = parseDate(localDate(new Date(body.start.dateTime)));
+    let second = addDays(first, 1);
+    while (!days.includes(second.getDay())) second = addDays(second, 1);
     if (await createCalendarEvent(body, "Could not confirm the routine export. Check the calendar before trying again to avoid duplicates.",
-      "The routine was exported, but the dashboard could not refresh. Do not export it again; refresh the page.")) toast("Routine added to calendar");
+      "The routine was exported, but the dashboard could not refresh. Do not export it again; refresh the page.")) toast(`Repeats ${days.length === 7 ? "every day" : `every week: ${dayText(days)}`}. Starts ${shortDate(first)}, then ${shortDate(second)}`);
   },
   "fitness-workout-schedule": async (form, values) => {
     const { workout } = fitnessItems(form.dataset.workout);
@@ -3118,6 +3154,7 @@ function refreshDay() {
   if (state.day === day) { if (state.googleReady) renderToday(); return; }
   state.day = day;
   state.todayEvents = [];
+  state.tomorrowEvents = [];
   renderTasks();
   renderCalendar();
   renderPlanner();

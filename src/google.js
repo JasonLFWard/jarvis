@@ -129,25 +129,6 @@ export function groupEvents(events, start, end) {
   return days;
 }
 
-export function suggestTask(lists) {
-  const candidates = [];
-  for (const list of lists) {
-    for (const task of list.tasks) {
-      if (task.status === "completed") continue;
-      const dates = [];
-      const deadline = task.deadline?.date;
-      if (deadline?.year && deadline?.month && deadline?.day) {
-        dates.push([`${deadline.year}-${String(deadline.month).padStart(2, "0")}-${String(deadline.day).padStart(2, "0")}`, "Deadline"]);
-      }
-      if (task.due) dates.push([task.due.slice(0, 10), "Scheduled"]);
-      dates.sort((a, b) => a[0].localeCompare(b[0]));
-      candidates.push({ listId: list.id, taskId: task.id, title: task.title || "Untitled task", list: list.title, date: dates[0]?.[0] || "9999-12-31", reason: dates[0]?.[1] || "" });
-    }
-  }
-  candidates.sort((a, b) => a.date.localeCompare(b.date));
-  return candidates[0] || null;
-}
-
 export function localDateTimeInput(value) {
   const date = new Date(value);
   if (Number.isNaN(date.valueOf())) throw new Error("Google returned an invalid event time.");

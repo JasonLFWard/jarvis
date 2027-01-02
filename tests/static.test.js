@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DriveFoodRepository, FoodRepository, applyFoodChange, validateFood } from "../src/food.js";
-import { ACCOUNT_KEY, GoogleAuthorizationError, GoogleClient, LETTERS_SCOPE, SESSION_KEY, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, parseDate, readAccount, readGoogleSession, recurringDeletionTargets, sessionFor, signInOptions, suggestTask } from "../src/google.js";
+import { ACCOUNT_KEY, GoogleAuthorizationError, GoogleClient, LETTERS_SCOPE, SESSION_KEY, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, parseDate, readAccount, readGoogleSession, recurringDeletionTargets, sessionFor, signInOptions } from "../src/google.js";
 import { importRecipe } from "../src/recipe-import.js";
 import { FOCUS_DEFAULTS, focusLeft, focusSettings, isPaused, readFocus, settleFocus, startPhase, togglePause } from "../src/focus.js";
 import { TODAY_CARDS, moveCard, readCards } from "../src/layout.js";
@@ -12,6 +12,7 @@ import { DriveFitnessRepository, applyFitnessChange, emptyFitness, validateFitne
 import { DEFAULT_REST_SECONDS, GuidedWorkout } from "../src/guided-workout.js";
 import { putReminder, readTaskEvent, reminderTime, removeReminder, taskEvent, taskEventId } from "../src/reminders.js";
 import { clockValue, monthCells } from "../src/picker.js";
+import { rankUpcoming, upcomingList } from "../src/upcoming.js";
 import { addToShopping } from "../src/shopping.js";
 import { LocalSnapshotRepository, LocalTestClient } from "../src/testing.js";
 import { DriveHabitsRepository, emptyHabits, entryText, levelFor, levelName, orphanedDays, readLevels, saveTracker, setEntry, setNote, validateHabits } from "../src/habits.js";
@@ -766,14 +767,28 @@ test("calendar windows handle month boundaries, multiday events, and dates", () 
   assert.throws(() => eventTimes("2027-01-01", "2027-01-01", true), /end date/);
 });
 
-test("task suggestion prefers the earliest task date and ignores completed tasks", () => {
-  const result = suggestTask([{ title: "Personal", tasks: [
-    { title: "Finished", status: "completed", due: "2026-01-01T00:00:00Z" },
-    { title: "Unscheduled" },
-    { title: "Soon", due: "2027-01-01T00:00:00Z" },
-  ] }]);
-  assert.equal(result.title, "Soon");
-  assert.equal(result.reason, "Scheduled");
+test("upcoming ranks imminent events, overdue, today, later and undated, skipping what is over", () => {
+  const now = new Date(2027, 0, 5, 12), at = (day, hour, minute = 0) => ({ dateTime: new Date(2027, 0, day, hour, minute).toISOString() });
+  const event = (id, start, end, extra = {}) => ({ id, start, end, ...extra });
+  const due = (title, day, extra = {}) => ({ title, ...(day ? { due: `2027-01-${day}T00:00:00.000Z` } : {}), ...extra });
+  const lists = [{ id: "list", tasks: [due("Undated"), due("Later", "08"), due("Today", "05"), due("Late", "04"), due("Later still", "20"),
+    due("Latest", "02"), due("Finished", "01", { status: "completed" }), due("Deadline", "19", { deadline: { date: { year: 2027, month: 1, day: 3 } } })] }];
+  const evening = event("evening", at(5, 18), at(5, 19));
+  const events = [evening, evening, event("tomorrow", at(6, 9), at(6, 10)), event("working", at(5, 9), at(5, 17)), event("soon", at(5, 12, 30), at(5, 13)),
+    event("over", at(5, 11), at(5, 12)), event("all-day", { date: "2027-01-05" }, { date: "2027-01-06" }),
+    event("declined", at(5, 14), at(5, 15), { attendees: [{ self: true, responseStatus: "declined" }] })];
+  const names = (items) => items.map((item) => item.event?.id ?? item.task.title);
+  const ranked = rankUpcoming(lists, events, now);
+  assert.deepEqual(names(ranked), ["soon", "Latest", "Deadline", "Late", "Today", "working", "evening", "tomorrow", "Later", "Later still", "Undated"]);
+  assert.deepEqual(names(upcomingList(ranked.slice(1), now)), ["Latest", "Deadline", "Late", "evening"], "the next event is never crowded out");
+  assert.deepEqual(names(upcomingList(ranked.slice(7), now)), ["tomorrow", "Later"], "distant and undated tasks stay out");
+  assert.deepEqual(upcomingList([], now), []);
+});
+
+test("an event leads from 30 minutes before until 15 minutes after it starts", () => {
+  const events = [{ id: "call", start: { dateTime: new Date(2027, 0, 5, 12).toISOString() }, end: { dateTime: new Date(2027, 0, 5, 13).toISOString() } }];
+  const soon = (hour, minute) => rankUpcoming([], events, new Date(2027, 0, 5, hour, minute))[0]?.soon;
+  assert.deepEqual([soon(11, 29), soon(11, 30), soon(12, 14), soon(12, 15), soon(13, 0)], [false, true, true, false, undefined]);
 });
 
 test("finances sync creates and updates one private Google Drive app-data file", async () => {

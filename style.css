@@ -239,6 +239,8 @@ html[data-theme="dark"] .focus-card { border-color: rgba(120, 200, 255, .3); box
 .focus-now .button, .focus-actions { margin-top: 18px; }
 .focus-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .focus-list { padding-left: 28px; border-left: 1px solid var(--line); }
+.focus-next { grid-column: 1 / -1; min-width: 0; padding-top: 20px; border-top: 1px solid var(--line); }
+.event-mark { display: grid; flex: none; place-items: center; width: 40px; margin-left: -9px; color: var(--event, var(--muted)); }
 .agenda { display: flex; justify-content: flex-start; width: 100%; min-height: 48px; padding: 8px; border: 0; font-size: 1rem; font-weight: 500; text-align: left; }
 .agenda-time { flex: none; width: 78px; color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
 .agenda-title { flex: 1; min-width: 0; padding-left: 12px; border-left: 3px solid var(--event, var(--control)); overflow-wrap: anywhere; }
@@ -459,6 +461,7 @@ form:has([name="dueDay"] option[value=""]:checked) .reminder-fields,
   button { min-height: 44px; }
   .icon-button { width: 44px; }
   .check { width: 44px; height: 44px; }
+  .event-mark { width: 44px; }
   .focus-card { grid-template-columns: 1fr; gap: 20px; padding: 22px 20px; }
   .focus-list { padding: 16px 0 0; border-left: 0; border-top: 1px solid var(--line); }
   .year-layout { grid-template-columns: minmax(0, 1fr); gap: 18px; }

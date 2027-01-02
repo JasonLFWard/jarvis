@@ -164,8 +164,8 @@ Google OAuth verification. The app can
 create, edit, complete, reopen, and delete tasks, and create, edit, and delete
 primary-calendar events.
 
-The app opens on **Today**: the task to do now, your top three, the calendar,
-a short task list, today's schedule, and today's routines. Meals, money, and workout cards are optional. Choose and
+The app opens on **Today**: what to do now, your top three, what is
+upcoming, the calendar, a short task list, today's schedule, and today's routines. Meals, money, and workout cards are optional. Choose and
 order cards under **Settings > Today screen**; the choice is saved for that Google
 account in this browser, not synced between devices. It replaces the earlier
 drag-and-resize homepage layout. The theme defaults to dark.
@@ -196,9 +196,16 @@ only. Calendar occurrences are labeled as recurring or not. The Google Tasks
 REST API does not expose a task's recurrence, so the app cannot determine
 whether a task repeats; check Google Tasks for that information. Events open in
 a dialog with the app's own date and time picker. Timed events use the device's local time zone; unchanged
-event times retain their original instant. All-day events end on the last day you choose. The next-task
-suggestion uses today's selected priorities first, then task dates and list
-order; it does not consider availability.
+event times retain their original instant. All-day events end on the last day you choose.
+
+The large item on Today is, in order: the task with a running focus timer, a timed
+event starting within 30 minutes (or started in the last 15), the first unfinished
+top-three task, overdue tasks, tasks due today, today's other timed events, later
+tasks by date, then tasks without a date. **Upcoming** below it lists up to four
+more in the same order, leaving out tasks already in the top three. It looks at
+today's and tomorrow's timed events and tasks due within a week, and always keeps
+today's next event even when many tasks are overdue. All-day and declined events
+are left out.
 
 ## Routines and daily priorities
 
@@ -208,8 +215,9 @@ day. Checkmarks apply to the device's current local date; editing the steps
 resets that day's checkmarks. The routine's selected days describe its schedule;
 the checklist remains available on other days too.
 
-**Export to calendar** creates a new weekly recurring series on the selected
-days, starting on or after the chosen date, using the device's time zone.
+**Export to calendar** creates a new weekly recurring series on the days chosen
+in the export dialog (the routine's own days unless you change them, which does not
+change the routine), starting on or after the chosen date, using the device's time zone.
 There is no automatic end date. Each export creates another series, so check the
 calendar before retrying an uncertain export. Calendar events are independent:
 editing or deleting the routine does not update or remove exported events.
@@ -225,8 +233,8 @@ occurrences using the device's current time zone; it is not a full Calendar
 simulation.
 
 On **Today**, choose up to three existing open tasks as your top three for the
-current local date, and move one up with its arrow. The first unfinished choice becomes the focus suggestion;
-if none is available, the usual date-based suggestion remains. Completed choices
+current local date, and move one up with its arrow. The first unfinished choice becomes the focus suggestion,
+unless an event is about to start; if none is available, the usual suggestion remains. Completed choices
 stay visible for that day. Unavailable or deleted tasks remain listed until
 removed. The next day starts with an empty list; saving new choices replaces
 the previous day's list.

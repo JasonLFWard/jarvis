@@ -62,7 +62,8 @@ choices below unless the user asks to change them.
 
 ## Feature priorities
 
-- Show the daily top three in the next-task focus section.
+- Show the daily top three in the next-task focus section, with a short Upcoming list
+  of pressing tasks and timed events below. An event about to start takes the lead.
 - Support routine building with selectable days and calendar export. Preserve
   bulk deletion of selected past and future routine occurrences or series.
 - Keep habits inside Routines. Each tracker has its own levels and colors, and the
