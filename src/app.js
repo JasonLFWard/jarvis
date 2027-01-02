@@ -945,14 +945,22 @@ function focusCard() {
     return `<li class="row${done ? " done" : ""}">${check(done, `Complete ${title}`, { action: "task-toggle", list: item.listId, id: item.taskId, key: `top:${item.taskId}` })}
       <span class="row-main">${esc(title)}</span>${index ? iconButton("up", `Move ${title} up`, { action: "priority-up", list: item.listId, id: item.taskId, key: `top-up:${item.taskId}` }) : ""}${iconButton("close", `Remove ${title} from top three`, { action: "priority-remove", list: item.listId, id: item.taskId, key: `top-remove:${item.taskId}` })}</li>`;
   }).join("");
-  const upcoming = upcomingList(ranked.filter((item) => item.event ? item.event !== event
-    : item.task !== task && !chosen.some((entry) => entry.listId === item.list.id && entry.taskId === item.task.id)), time);
+  const rest = ranked.filter((item) => item.event ? item.event !== event
+    : item.task !== task && !chosen.some((entry) => entry.listId === item.list.id && entry.taskId === item.task.id));
+  const upcoming = upcomingList(rest, time), more = rest.filter((item) => item.task && !upcoming.includes(item)).length;
   return `<div class="focus-now">${now}</div>
     <div class="focus-list"><h3>Top three</h3><ul class="rows">${rows}${chosen.length < 3
       ? `<li><button type="button" class="row-add" data-action="priority-pick" data-key="priority-pick">${icon("plus")}${chosen.length ? "Add another" : "Choose what matters today"}</button></li>` : ""}</ul></div>
-    <div class="focus-next"><h3>Upcoming</h3>${upcoming.length ? `<ul class="rows">${upcoming.map((item) => item.event ? upcomingEvent(item) : taskRow(item.list, item.task, "", false, "next-")).join("")}</ul>`
-      : '<p class="empty">Nothing else coming up.</p>'}</div>`;
+    <div class="focus-next"><header class="card-header"><h3>Upcoming</h3><a class="quiet-link" href="#tasks" aria-label="Open Tasks">${icon("right")}</a></header>
+      ${state.lists.length ? todayTaskForm() : '<p class="empty">Create a list in Google Tasks to start adding tasks here.</p>'}
+      ${upcoming.length ? `<ul class="rows">${upcoming.map((item) => item.event ? upcomingEvent(item) : taskRow(item.list, item.task, "", false)).join("")}</ul>`
+      : '<p class="empty">Nothing else coming up.</p>'}
+      ${more ? `<a class="more-link" href="#tasks">${plural(more, "more task")}</a>` : ""}</div>`;
 }
+
+const todayTaskForm = () => `<form class="quick-add" data-form="task-create"><input type="text" name="title" maxlength="1024" placeholder="Add a task for today" aria-label="New task for today" autocomplete="off" required data-keep="today-task-title">
+      <input type="hidden" name="due" value="${localDate(today())}"><input type="hidden" name="list" value="${esc(state.lists[0].id)}">
+      <button type="submit" class="icon-button accent" aria-label="Add task" title="Add task" data-key="today-task-add">${icon("plus")}</button></form>`;
 
 function upcomingEvent({ event, day, started }) {
   const when = started ? `<span class="late">Now</span><span>until ${esc(clock(new Date(event.end.dateTime)))}</span>`
@@ -1032,19 +1040,6 @@ function workoutsCard() {
     : '<p class="empty">No workouts ready. <a href="#fitness">Set one up</a></p>';
 }
 
-const TODAY_TASKS = 6;
-
-function tasksCard() {
-  if (!state.googleReady) return '<p class="empty">Loading…</p>';
-  if (!state.lists.length) return '<p class="empty">Create a list in Google Tasks to start adding tasks here.</p>';
-  const open = openTasks(), more = open.length - TODAY_TASKS;
-  return `<form class="quick-add" data-form="task-create"><input type="text" name="title" maxlength="1024" placeholder="Add a task for today" aria-label="New task for today" autocomplete="off" required data-keep="today-task-title">
-      <input type="hidden" name="due" value="${localDate(today())}"><input type="hidden" name="list" value="${esc(state.lists[0].id)}">
-      <button type="submit" class="icon-button accent" aria-label="Add task" title="Add task" data-key="today-task-add">${icon("plus")}</button></form>
-    ${open.length ? `<ul class="rows">${open.slice(0, TODAY_TASKS).map(({ list, task }) => taskRow(list, task, "", false)).join("")}</ul>` : '<p class="empty">All clear.</p>'}
-    ${more > 0 ? `<a class="more-link" href="#tasks">${more} more</a>` : ""}`;
-}
-
 function renderToday() {
   $("#title-today").textContent = today().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   const cards = {
@@ -1052,7 +1047,6 @@ function renderToday() {
     calendar: () => `<section class="card wide"><header class="card-header"><h2>Calendar</h2><span class="spacer"></span>
       ${iconButton("plus", "Add event", { action: "event-add", day: localDate(state.selected), key: "today-event-add" })}<a class="quiet-link" href="#calendar" aria-label="Open Calendar">${icon("right")}</a></header>
       ${state.googleReady ? calendarMarkup() : '<p class="empty">Loading…</p>'}</section>`,
-    tasks: () => card("Tasks", "tasks", tasksCard()),
     schedule: () => card("Schedule", "calendar", scheduleCard()),
     routines: () => card("Routines", "routines", routinesCard()),
     habits: () => card("Habits", "routines", habitRows("today-habit")),
@@ -1089,17 +1083,16 @@ function openPriorityPicker() {
 
 // ---------- Tasks ----------
 
-// The same task can be in two Today cards, so the second one prefixes its keys.
-function taskRow(list, task, group, selecting = state.taskSelecting, prefix = "") {
+function taskRow(list, task, group, selecting = state.taskSelecting) {
   const done = task.status === "completed", title = task.title || "Untitled task";
   const ids = { list: list.id, id: task.id };
   const selected = state.taskSelection.has(taskKey(list.id, task.id));
   if (selecting) {
     return `<li class="row selectable">${check(selected, `Select ${title}`, { action: "task-select", ...ids, key: `task:${task.id}` })}<span class="row-main">${esc(title)}</span><span class="meta">${taskMeta(list, task, group)}</span></li>`;
   }
-  return `<li class="row${done ? " done" : ""}">${check(done, `Complete ${title}`, { action: "task-toggle", ...ids, key: `${prefix}task:${task.id}` })}
-    <button type="button" class="row-open" data-action="task-edit" data-list="${esc(list.id)}" data-id="${esc(task.id)}" data-key="${prefix}task-open:${esc(task.id)}"><span class="row-main">${esc(title)}</span><span class="meta">${taskMeta(list, task, group)}</span></button>
-    ${done ? iconButton("close", `Clear ${title}`, { action: "task-clear", ...ids, key: `task-clear:${task.id}` }) : iconButton("timer", `Focus on ${title}`, { action: "focus-open", ...ids, key: `${prefix}task-focus:${task.id}` })}</li>`;
+  return `<li class="row${done ? " done" : ""}">${check(done, `Complete ${title}`, { action: "task-toggle", ...ids, key: `task:${task.id}` })}
+    <button type="button" class="row-open" data-action="task-edit" data-list="${esc(list.id)}" data-id="${esc(task.id)}" data-key="task-open:${esc(task.id)}"><span class="row-main">${esc(title)}</span><span class="meta">${taskMeta(list, task, group)}</span></button>
+    ${done ? iconButton("close", `Clear ${title}`, { action: "task-clear", ...ids, key: `task-clear:${task.id}` }) : iconButton("timer", `Focus on ${title}`, { action: "focus-open", ...ids, key: `task-focus:${task.id}` })}</li>`;
 }
 
 function renderTasks() {

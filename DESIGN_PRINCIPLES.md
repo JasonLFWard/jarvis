@@ -62,8 +62,8 @@ choices below unless the user asks to change them.
 
 ## Feature priorities
 
-- Show the daily top three in the next-task focus section, with a short Upcoming list
-  of pressing tasks and timed events below. An event about to start takes the lead.
+- Show the daily top three in the next-task focus section, with one Upcoming list
+  of tasks and timed events below. Do not repeat tasks in a separate Today card. An event about to start takes the lead.
 - Support routine building with selectable days and calendar export. Preserve
   bulk deletion of selected past and future routine occurrences or series.
 - Keep habits inside Routines. Each tracker has its own levels and colors, and the
@@ -80,7 +80,7 @@ choices below unless the user asks to change them.
 - Keep the five-year plan as a checklist, optionally grouped by year.
 - Give each budget category a monthly date and say whether it is paid by hand or
   comes out automatically. Phone reminders are optional and off by default.
-- Show the calendar on Today, with a short task list under it. Routines start folded on Today and fully open on
+- Show the calendar on Today, under the focus section. Routines start folded on Today and fully open on
   the Routines screen.
 - Pick dates on a month calendar and times on a round, Android-style clock, the
   same on every device. Typing into the field still works from a keyboard.

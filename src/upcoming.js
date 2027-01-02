@@ -1,7 +1,7 @@
-import { addDays, localDate, parseDate } from "./google.js";
+import { localDate } from "./google.js";
 
 const MINUTE = 60_000;
-const SOON = 30 * MINUTE, JUST_STARTED = 15 * MINUTE, TASK_DAYS = 7;
+const SOON = 30 * MINUTE, JUST_STARTED = 15 * MINUTE;
 const RANK = { soon: 0, overdue: 1, today: 2, event: 3, later: 4, undated: 5 };
 
 function taskDay(task) {
@@ -34,11 +34,10 @@ export function rankUpcoming(lists, events, now) {
   return items.sort((a, b) => a.rank - b.rank || a.day.localeCompare(b.day) || a.start - b.start);
 }
 
-// A short list that always keeps the next event of the day, however many tasks are overdue.
-export function upcomingList(items, now, limit = 4) {
-  const today = localDate(now), last = localDate(addDays(parseDate(today), TASK_DAYS));
-  const near = items.filter((item) => item.day && item.day <= last), shown = near.slice(0, limit);
-  const next = near.find((item) => item.event && !item.started && item.day === today);
+// A short list that always keeps the next event of the day, however many tasks are open.
+export function upcomingList(items, now, limit = 6) {
+  const today = localDate(now), shown = items.slice(0, limit);
+  const next = items.find((item) => item.event && !item.started && item.day === today);
   if (next && !shown.includes(next)) shown[shown.length - 1] = next;
   return shown;
 }

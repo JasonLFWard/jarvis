@@ -780,8 +780,8 @@ test("upcoming ranks imminent events, overdue, today, later and undated, skippin
   const names = (items) => items.map((item) => item.event?.id ?? item.task.title);
   const ranked = rankUpcoming(lists, events, now);
   assert.deepEqual(names(ranked), ["soon", "Latest", "Deadline", "Late", "Today", "working", "evening", "tomorrow", "Later", "Later still", "Undated"]);
-  assert.deepEqual(names(upcomingList(ranked.slice(1), now)), ["Latest", "Deadline", "Late", "evening"], "the next event is never crowded out");
-  assert.deepEqual(names(upcomingList(ranked.slice(7), now)), ["tomorrow", "Later"], "distant and undated tasks stay out");
+  assert.deepEqual(names(upcomingList(ranked.slice(1), now, 4)), ["Latest", "Deadline", "Late", "evening"], "the next event is never crowded out");
+  assert.deepEqual(names(upcomingList(ranked.slice(7), now)), ["tomorrow", "Later", "Later still", "Undated"], "with room, every open task is listed");
   assert.deepEqual(upcomingList([], now), []);
 });
 
@@ -951,9 +951,10 @@ test("paid items reset each month and unpaid bills become overdue", () => {
   }
 });
 
-test("the Tasks card is added under the calendar for people with saved cards", () => {
-  const saved = readCards(JSON.stringify([{ id: "schedule", visible: true }, { id: "calendar", visible: true }, { id: "focus", visible: true }]));
-  assert.deepEqual(saved[saved.findIndex((card) => card.id === "calendar") + 1], { id: "tasks", visible: true });
+test("the former Tasks card is dropped from saved cards without changing the rest", () => {
+  const saved = readCards(JSON.stringify([{ id: "schedule", visible: true }, { id: "tasks", visible: true }, { id: "calendar", visible: false }, { id: "focus", visible: true }]));
+  assert.deepEqual(saved.filter((card) => ["schedule", "tasks", "calendar", "focus"].includes(card.id)),
+    [{ id: "schedule", visible: true }, { id: "calendar", visible: false }, { id: "focus", visible: true }]);
 });
 
 const LETTERS = {

@@ -165,7 +165,7 @@ create, edit, complete, reopen, and delete tasks, and create, edit, and delete
 primary-calendar events.
 
 The app opens on **Today**: what to do now, your top three, what is
-upcoming, the calendar, a short task list, today's schedule, and today's routines. Meals, money, and workout cards are optional. Choose and
+upcoming (tasks and events together), the calendar, today's schedule, and today's routines. Meals, money, and workout cards are optional. Choose and
 order cards under **Settings > Today screen**; the choice is saved for that Google
 account in this browser, not synced between devices. It replaces the earlier
 drag-and-resize homepage layout. The theme defaults to dark.
@@ -201,10 +201,10 @@ event times retain their original instant. All-day events end on the last day yo
 The large item on Today is, in order: the task with a running focus timer, a timed
 event starting within 30 minutes (or started in the last 15), the first unfinished
 top-three task, overdue tasks, tasks due today, today's other timed events, later
-tasks by date, then tasks without a date. **Upcoming** below it lists up to four
-more in the same order, leaving out tasks already in the top three. It looks at
-today's and tomorrow's timed events and tasks due within a week, and always keeps
-today's next event even when many tasks are overdue. All-day and declined events
+tasks by date, then tasks without a date. **Upcoming** below it has a box to add a task
+for today and lists up to six more items in the same order, leaving out tasks already in the top three. It looks at
+today's and tomorrow's timed events and all open tasks, and always keeps
+today's next event even when many tasks are open; the rest are on the Tasks screen. All-day and declined events
 are left out.
 
 ## Routines and daily priorities
