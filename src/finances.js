@@ -94,6 +94,17 @@ export function recurringBills(finances) {
   return finances.budget.categories.filter((item) => item.dueDay).sort((a, b) => a.dueDay - b.dueDay);
 }
 
+// One-time bills, apart from the monthly budget: unpaid ones soonest first, paid ones latest first.
+export function oneTimeBills(finances, now) {
+  const day = localDate(now), bills = finances.bills ?? [];
+  const unpaid = bills.filter((bill) => !bill.paidOn).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  return {
+    late: unpaid.filter((bill) => bill.dueDate < day),
+    upcoming: unpaid.filter((bill) => bill.dueDate >= day),
+    paid: bills.filter((bill) => bill.paidOn).sort((a, b) => b.paidOn.localeCompare(a.paidOn)),
+  };
+}
+
 // The next time a bill's reminder will go off, and the due date it is for.
 export function nextReminder({ dueDay, reminder }, now) {
   const [hour, minute] = reminder.time.split(":").map(Number);
@@ -162,6 +173,7 @@ export function validateFinances(value) {
   if (!value || value.version !== 1 || !value.budget ||
       !/^\d{4}-\d{2}$/.test(value.budget.month) ||
       !nonnegativeNumber(value.budget.income) ||
+      (value.cash !== undefined && !nonnegativeNumber(value.cash)) ||
       !Array.isArray(value.budget.categories) ||
       !Array.isArray(value.debts) || !Array.isArray(value.plan) ||
       value.plan.length !== 5 ||
@@ -180,6 +192,13 @@ export function validateFinances(value) {
       throw new Error("Finances data contains an invalid budget category.");
     }
     categoryIds.add(category.id);
+  }
+
+  // Finances saved before one-time bills existed don't have any.
+  if (value.bills !== undefined && (!Array.isArray(value.bills) || new Set(value.bills.map((bill) => bill?.id)).size !== value.bills.length ||
+      !value.bills.every((bill) => bill && text(bill.id, 100, true) && text(bill.name, 100, true) && nonnegativeNumber(bill.amount) &&
+        validDay(bill.dueDate) && (bill.paidOn === undefined || validDay(bill.paidOn))))) {
+    throw new Error("Finances data contains an invalid one-time bill.");
   }
 
   const debtIds = new Set();

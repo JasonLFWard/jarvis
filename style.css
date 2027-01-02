@@ -303,6 +303,10 @@ html[data-theme="dark"] .focus-card { border-color: rgba(120, 200, 255, .3); box
 .year-day.filled, .year-day.filled:hover { background: var(--level); border-color: transparent; }
 .year-day.now { border: 2px solid var(--ink); }
 .year-day:disabled { opacity: .35; cursor: default; }
+.noted { position: relative; }
+.noted::after { content: ""; position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; background: #fff; border: 1.5px solid #10162a; border-radius: 50%; }
+.day-note { margin-top: 16px; }
+.note-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .year-day:focus-visible { border-radius: 6px; }
 .year-legend li { display: flex; align-items: center; gap: 10px; min-height: 36px; }
 .levels { display: grid; gap: 8px; margin-top: 8px; }
@@ -320,7 +324,7 @@ html[data-theme="dark"] .focus-card { border-color: rgba(120, 200, 255, .3); box
 .week-meals .every-day { padding-bottom: 12px; margin-bottom: 4px; border-bottom: 1px solid var(--line); color: var(--ink); }
 .links { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 10px; }
 .recipe-text { margin: 4px 0 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.stats { display: grid; grid-template-columns: 1.4fr repeat(3, 1fr); gap: 12px; }
+.stats { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1.5fr 1fr; gap: 12px; }
 .stat { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); text-align: left; }
 .stat strong { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
 .stat.lead strong { font-size: 1.9rem; line-height: 1.2; letter-spacing: -.03em; }
@@ -459,6 +463,7 @@ form:has([name="dueDay"] option[value=""]:checked) .reminder-fields,
   .focus-list { padding: 16px 0 0; border-left: 0; border-top: 1px solid var(--line); }
   .year-layout { grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat.lead { grid-column: 1 / -1; }
 }
 @media (max-width: 650px) {
   .today-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }

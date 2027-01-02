@@ -6,7 +6,7 @@ import { importRecipe } from "../src/recipe-import.js";
 import { FOCUS_DEFAULTS, focusLeft, focusSettings, isPaused, readFocus, settleFocus, startPhase, togglePause } from "../src/focus.js";
 import { TODAY_CARDS, moveCard, readCards } from "../src/layout.js";
 import { DriveFinancesRepository, addPlanItem, emptyFinances, fiveYearPlanText, formatPlan, billStatus, isPaid, recurringBills, togglePaid, nextDueDate, parsePlan, planYear, validateFinances, billEvent, nextReminder, syncBillEvent } from "../src/finances.js";
-import { debtDue } from "../src/finances.js";
+import { debtDue, oneTimeBills } from "../src/finances.js";
 import { DriveLetterStore, applyLetter, groupDebts, readLetter } from "../src/letters.js";
 import { DriveFitnessRepository, applyFitnessChange, emptyFitness, validateFitness } from "../src/fitness.js";
 import { DEFAULT_REST_SECONDS, GuidedWorkout } from "../src/guided-workout.js";
@@ -14,7 +14,7 @@ import { putReminder, readTaskEvent, reminderTime, removeReminder, taskEvent, ta
 import { clockValue, monthCells } from "../src/picker.js";
 import { addToShopping } from "../src/shopping.js";
 import { LocalSnapshotRepository, LocalTestClient } from "../src/testing.js";
-import { DriveHabitsRepository, emptyHabits, entryText, levelFor, levelName, orphanedDays, readLevels, saveTracker, setEntry, validateHabits } from "../src/habits.js";
+import { DriveHabitsRepository, emptyHabits, entryText, levelFor, levelName, orphanedDays, readLevels, saveTracker, setEntry, setNote, validateHabits } from "../src/habits.js";
 import { DrivePlannerRepository, emptyPlanner, routineEvent, validatePlanner } from "../src/planner.js";
 
 const empty = () => ({ version: 1, recipes: [], meals: [], shopping: [] });
@@ -1235,4 +1235,38 @@ test("habits sync to their own private Drive file", async () => {
   await repository.syncSnapshot(base, data);
   assert.deepEqual((await repository.read()).data, data);
   await assert.rejects(repository.syncSnapshot(base, emptyHabits()), /another device/);
+});
+
+test("habit days keep one optional note and older files without notes stay valid", () => {
+  const data = emptyHabits();
+  assert.equal(data.notes, undefined);
+  validateHabits(data);
+  setNote(data, "2027-01-01", "  Slept badly ");
+  assert.deepEqual(validateHabits(data).notes, { "2027-01-01": "Slept badly" });
+  setNote(data, "2027-01-01", " ");
+  assert.deepEqual(validateHabits(data).notes, {});
+  assert.throws(() => setNote(data, "2027-01-01", "x".repeat(2001)), /at most 2000/);
+  data.notes = { "2027-02-30": "x" };
+  assert.throws(() => validateHabits(data), /invalid note/);
+});
+
+test("one-time bills split into past due, upcoming and paid, and older finances stay valid", () => {
+  const data = emptyFinances(2027), now = new Date(2027, 0, 10, 18);
+  assert.deepEqual(oneTimeBills(validateFinances(data), now), { late: [], upcoming: [], paid: [] });
+  const bill = (id, dueDate, paidOn) => ({ id, name: id, amount: 5.5, dueDate, ...(paidOn ? { paidOn } : {}) });
+  data.bills = [bill("soon", "2027-02-01"), bill("today", "2027-01-10"), bill("late", "2027-01-09"), bill("older", "2026-11-30"), bill("done", "2026-12-01", "2027-01-02")];
+  const ids = Object.fromEntries(Object.entries(oneTimeBills(validateFinances(data), now)).map(([key, items]) => [key, items.map((item) => item.id)]));
+  assert.deepEqual(ids, { late: ["older", "late"], upcoming: ["today", "soon"], paid: ["done"] });
+  for (const bad of [{ dueDate: "" }, { dueDate: undefined }, { amount: -1 }, { name: "" }, { paidOn: true }, { id: "today" }]) {
+    const copy = structuredClone(data);
+    Object.assign(copy.bills[0], bad);
+    assert.throws(() => validateFinances(copy), /invalid one-time bill/);
+  }
+});
+
+test("cash on hand is optional and can't be negative or text", () => {
+  const data = emptyFinances(2027);
+  validateFinances(data);
+  for (const cash of [0, 350.25]) validateFinances({ ...data, cash });
+  for (const cash of [-1, "5", null, NaN]) assert.throws(() => validateFinances({ ...data, cash }), /invalid format/);
 });

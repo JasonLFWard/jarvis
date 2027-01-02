@@ -245,7 +245,8 @@ atomic conditional updates. The planner file is limited to 1 MB.
 **Routines > Habits** tracks mood, sleep (hours and optional quality), physical
 activity (minutes and optional type), and any habits you add. Tap a tracker under
 Today to log it, or tap any past day in the year to fill it in, change it or clear
-it. Arrow keys move between days.
+it. Arrow keys move between days. Each day can also have one note, shared by all
+trackers; days with a note show a dot in the year, and emptying a note removes it.
 
 Each tracker has its own levels and colors. A habit is rated either by picking a
 named level or by entering a number, such as steps, which takes the color of the
@@ -259,7 +260,8 @@ is also limited to 1 MB.
 
 ## Finances
 
-Select income to edit it, or budget vs actual or total debt to show that list.
+Select cash on hand to enter how much you have now; it only changes when you edit
+it and is separate from the money left this month. Select income to edit it, or budget vs actual or total debt to show that list.
 Select a category or debt to edit or delete it.
 Budget and debt totals are calculated from categories and individual debts;
 monthly remaining is income minus actual expenses. The summary remains visible.
@@ -268,6 +270,12 @@ stay under **Budget**. Tick the checkbox beside an item or debt once it is paid
 this month. Checkboxes clear when a new calendar month starts, and a bill you pay
 yourself shows as overdue if its day passes unticked. Ticking does not change the
 actual amount, debt balance, or phone reminder.
+
+**Past due and one-time bills** holds bills that don't repeat. Give each a name,
+amount and due date; unpaid ones whose date has passed are listed first as past
+due. Ticking one moves it to **Paid**, and unticking brings it back. They are not
+part of the budget totals or money left this month, and have no phone reminders.
+
 A budget category can have a day of the month and either **I pay it** or **Comes
 out automatically**; the list shows the next date. With a day set, **Phone
 reminder** adds a monthly event to the primary Google Calendar with a popup on

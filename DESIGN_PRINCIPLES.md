@@ -67,12 +67,13 @@ choices below unless the user asks to change them.
   bulk deletion of selected past and future routine occurrences or series.
 - Keep habits inside Routines. Each tracker has its own levels and colors, and the
   year shows one tracker at a time.
-- Keep income, remaining money, budget vs actual, and total debt visible in
+- Keep cash on hand, income, remaining money, budget vs actual, and total debt visible in
   finances. The income card opens its editor, and the budget and debt cards show
   their lists;
   categories and individual debts continue to determine the calculated totals.
 - Give every budget item and debt a checkbox for whether it is paid this month.
   Show dated items under Recurring bills, soonest first, and the rest under Budget.
+- Keep past due and one-time bills in their own section above Recurring bills.
 - Treat details read from scanned letters as suggestions. Never change a debt until
   they are confirmed, and never add two letters about one debt together.
 - Keep the five-year plan as a checklist, optionally grouped by year.

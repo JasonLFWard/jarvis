@@ -2,7 +2,7 @@ import { DriveFoodRepository, applyFoodChange, emptyFood, validateFood, validUrl
 import { ABOUT, ACCOUNT_KEY, CLIENT_ID, GoogleAuthorizationError, GoogleClient, LETTERS_SCOPE, SCOPES, SESSION_KEY, addDays, calendarWindow, deleteRecurringEvents, eventTimes, groupEvents, localDate, localDateTimeInput, localDateTimeOffset, monday, parseDate, readAccount, readGoogleSession, recurringDeletionTargets, suggestTask, sessionFor, signInOptions } from "./google.js";
 import { importRecipe } from "./recipe-import.js";
 import { TODAY_CARDS, moveCard, readCards } from "./layout.js";
-import { DriveFinancesRepository, addPlanItem, billStatus, debtDue, emptyFinances, fiveYearPlanText, formatPlan, isPaid, nextReminder, parsePlan, planYear, recurringBills, syncBillEvent, togglePaid, validateFinances } from "./finances.js";
+import { DriveFinancesRepository, addPlanItem, billStatus, debtDue, emptyFinances, fiveYearPlanText, formatPlan, isPaid, nextReminder, oneTimeBills, parsePlan, planYear, recurringBills, syncBillEvent, togglePaid, validateFinances } from "./finances.js";
 import { DEBT_TYPES, DriveLetterStore, LocalLetterStore, applyLetter, groupDebts, prepareScan, readLetter } from "./letters.js";
 import { putReminder, readTaskEvent, reminderTime, removeReminder, taskEvent, taskEventId } from "./reminders.js";
 import { DriveFitnessRepository, applyFitnessChange, emptyFitness, validateFitness } from "./fitness.js";
@@ -11,7 +11,7 @@ import { cancelChime, focusLeft, focusSettings, isPaused, isRunning, readFocus, 
 import { LocalSnapshotRepository, LocalTestClient } from "./testing.js";
 import { previewRevision } from "./version.js";
 import { DrivePlannerRepository, emptyPlanner, routineEvent, validatePlanner } from "./planner.js";
-import { BUILT_IN, DriveHabitsRepository, MAX_LEVELS, QUALITY, daysInMonth, emptyHabits, entryText, levelFor, levelName, maxValue, orphanedDays, readLevels, saveTracker, setEntry, starterLevels, validateHabits } from "./habits.js";
+import { BUILT_IN, DriveHabitsRepository, MAX_LEVELS, MAX_NOTE, QUALITY, daysInMonth, emptyHabits, entryText, levelFor, levelName, maxValue, orphanedDays, readLevels, saveTracker, setEntry, setNote, starterLevels, validateHabits } from "./habits.js";
 import { installPicker } from "./picker.js";
 import { $, ask, check, esc, icon, iconButton, isDirty, renderInto, segmented, toast } from "./ui.js";
 
@@ -1407,6 +1407,8 @@ function renderHabits() {
 }
 
 const habitEntry = (id, day) => state.habits.entries[id]?.[day];
+const dayNote = (day) => state.habits.notes?.[day] ?? "";
+const noteField = (day) => `<label>Note for the day (optional) <textarea name="note" rows="3" maxlength="${MAX_NOTE}">${esc(dayNote(day))}</textarea></label>`;
 const swatch = (level) => `<span class="swatch"${level ? ` style="--level:${esc(level.color)}"` : ""} aria-hidden="true"></span>`;
 
 function findTracker(id) {
@@ -1422,7 +1424,7 @@ function habitRows(prefix) {
   return `<ul class="rows">${state.habits.trackers.map((tracker) => {
     const entry = habitEntry(tracker.id, day);
     return `<li><button type="button" class="pick" data-action="habit-log" data-id="${esc(tracker.id)}" data-day="${day}" data-key="${prefix}:${esc(tracker.id)}">${swatch(levelFor(tracker, entry))}<span class="row-main">${esc(tracker.name)}</span><span class="meta">${entry ? esc(entryText(tracker, entry)) : "Log"}</span></button></li>`;
-  }).join("")}</ul>`;
+  }).join("")}<li><button type="button" class="pick" data-action="habit-note" data-day="${day}" data-key="${prefix}-note">${icon("edit")}<span class="row-main">Note</span><span class="meta note-preview">${esc(dayNote(day) || "Add")}</span></button></li></ul>`;
 }
 
 function habitYear(tracker) {
@@ -1434,15 +1436,17 @@ function habitYear(tracker) {
   const cells = Array.from({ length: 31 }, (_, index) => `<span class="year-label">${index + 1}</span>${months.map((first, month) => {
     if (index >= daysInMonth(year, month)) return "<span></span>";
     const date = new Date(year, month, index + 1), day = localDate(date), level = levelFor(tracker, days[day]);
-    const label = `${date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}: ${days[day] ? entryText(tracker, days[day]) : "Not logged"}`;
-    return `<button type="button" class="year-day${level ? " filled" : ""}${day === now ? " now" : ""}"${level ? ` style="--level:${esc(level.color)}"` : ""} data-action="habit-log" data-id="${esc(tracker.id)}" data-day="${day}" data-key="year:${day}" aria-label="${esc(label)}" title="${esc(label)}" tabindex="${day === entryPoint ? 0 : -1}"${day > now ? " disabled" : ""}></button>`;
+    const note = dayNote(day);
+    const label = `${date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}: ${days[day] ? entryText(tracker, days[day]) : "Not logged"}${note ? `. Note: ${note}` : ""}`;
+    return `<button type="button" class="year-day${level ? " filled" : ""}${day === now ? " now" : ""}${note ? " noted" : ""}"${level ? ` style="--level:${esc(level.color)}"` : ""} data-action="habit-log" data-id="${esc(tracker.id)}" data-day="${day}" data-key="year:${day}" aria-label="${esc(label)}" title="${esc(label)}" tabindex="${day === entryPoint ? 0 : -1}"${day > now ? " disabled" : ""}></button>`;
   }).join("")}`).join("");
+  const notes = Object.keys(state.habits.notes ?? {}).filter((day) => day.startsWith(`${year}-`)).length;
   const counts = new Map();
   for (const day of inYear) { const level = levelFor(tracker, days[day]); counts.set(level, (counts.get(level) ?? 0) + 1); }
   return `<div class="year-layout"><div class="year-grid" role="group" aria-label="${esc(tracker.name)}, ${year}"><span></span>${months.map((first) =>
       `<span class="year-label"><span aria-hidden="true">${esc(first.toLocaleDateString(undefined, { month: "narrow" }))}</span><span class="sr-only">${esc(first.toLocaleDateString(undefined, { month: "long" }))}</span></span>`).join("")}${cells}</div>
     <div class="year-legend"><h3>${plural(inYear.length, "day")} logged</h3><ul>${tracker.levels.map((level) =>
-      `<li>${swatch(level)}<span class="row-main">${esc(levelName(tracker, level))}${tracker.kind === "number" && tracker.unit ? ` ${esc(tracker.unit)}` : ""}</span><span class="meta">${counts.get(level) ?? 0}</span></li>`).join("")}</ul></div></div>`;
+      `<li>${swatch(level)}<span class="row-main">${esc(levelName(tracker, level))}${tracker.kind === "number" && tracker.unit ? ` ${esc(tracker.unit)}` : ""}</span><span class="meta">${counts.get(level) ?? 0}</span></li>`).join("")}${notes ? `<li><span class="swatch noted" aria-hidden="true"></span><span class="row-main">Has a note</span><span class="meta">${notes}</span></li>` : ""}</ul></div></div>`;
 }
 
 function habitsMarkup() {
@@ -1457,14 +1461,25 @@ function habitsMarkup() {
       ${habitYear(tracker)}</section>`;
 }
 
+const dayName = (day) => day === localDate(today()) ? "Today" : shortDate(parseDate(day));
+
+function openHabitNote(day) {
+  if (!state.habits) throw new Error("Habits are not ready. Refresh and try again.");
+  openEditor("habits", `Note · ${dayName(day)}`, `<form data-form="habit-note" data-day="${day}">${noteField(day)}${actions(saveButton())}</form>`);
+}
+
+// What's typed in the open day dialog is kept whichever button closes it.
+const typedNote = (day) => $("#editor-body [name='note']")?.value ?? dayNote(day);
+
 function openHabitLog(id, day) {
   const tracker = findTracker(id), entry = habitEntry(id, day), data = { id, day };
   if (day > localDate(today())) throw new Error("That day hasn't happened yet.");
-  const title = `${tracker.name} · ${day === localDate(today()) ? "Today" : shortDate(parseDate(day))}`;
-  const clear = entry ? deleteButton("Clear", { action: "habit-clear", ...data }) : "";
+  const title = `${tracker.name} · ${dayName(day)}`;
+  const clear = entry ? deleteButton("Clear rating", { action: "habit-clear", ...data }) : "";
   if (tracker.kind === "choice") {
     openEditor("habits", title, `<ul class="rows">${tracker.levels.map((level) =>
-      `<li><button type="button" class="pick" data-action="habit-rate" data-id="${esc(id)}" data-day="${day}" data-value="${esc(level.id)}" aria-pressed="${entry?.value === level.id}">${swatch(level)}<span class="row-main">${esc(level.label)}</span></button></li>`).join("")}</ul>${clear ? actions("", clear) : ""}`);
+      `<li><button type="button" class="pick" data-action="habit-rate" data-id="${esc(id)}" data-day="${day}" data-value="${esc(level.id)}" aria-pressed="${entry?.value === level.id}">${swatch(level)}<span class="row-main">${esc(level.label)}</span></button></li>`).join("")}</ul>
+      <form class="day-note" data-form="habit-note" data-day="${day}">${noteField(day)}${actions(saveButton("Save note"), clear)}</form>`);
     return;
   }
   const label = id === "sleep" ? "Hours slept" : id === "activity" ? "Minutes" : tracker.unit || "Amount";
@@ -1472,7 +1487,7 @@ function openHabitLog(id, day) {
     <label>${esc(label)} <input name="value" type="number" min="0" max="${maxValue(id)}" step="any" inputmode="decimal" value="${entry?.value ?? ""}" required></label>
     ${id === "sleep" ? `<label>Quality (optional) <select name="quality"><option value="">Not rated</option>${QUALITY.map((name, index) => `<option value="${index + 1}"${entry?.quality === index + 1 ? " selected" : ""}>${name}</option>`).join("")}</select></label>` : ""}
     ${id === "activity" ? `<label>What you did (optional) <input type="text" name="type" maxlength="60" placeholder="Walk, gym, swim" value="${esc(entry?.type ?? "")}"></label>` : ""}
-    ${actions(saveButton(), clear)}</form>`);
+    ${noteField(day)}${actions(saveButton(), clear)}</form>`);
 }
 
 function levelRow(kind, level) {
@@ -1527,9 +1542,10 @@ function saveHabitLog(form, values) {
   const { id, day } = form.dataset;
   if (values.value === "") throw new Error("Enter a number.");
   const type = String(values.type ?? "").trim();
-  updateHabits((data) => setEntry(data, id, day, {
-    value: Number(values.value), ...(values.quality ? { quality: Number(values.quality) } : {}), ...(type ? { type } : {}),
-  }));
+  updateHabits((data) => {
+    setEntry(data, id, day, { value: Number(values.value), ...(values.quality ? { quality: Number(values.quality) } : {}), ...(type ? { type } : {}) });
+    setNote(data, day, values.note);
+  });
   finishEditor();
 }
 
@@ -1696,14 +1712,53 @@ function renderFinances() {
   const billsCard = `<section class="card"><header class="card-header"><h2>Recurring bills</h2>${iconButton("plus", "Add bill", { action: "finance-bill-add", key: "bill-add" })}</header>
       ${bills.length ? `<p class="meta">${unpaid.length ? `${bills.length - unpaid.length} of ${bills.length} paid · ${esc(money(unpaid.reduce((total, item) => total + item.planned, 0)))} to go` : "All paid this month"}</p><ul class="rows">${categoryRows(bills)}</ul>` : '<p class="empty">No bills yet.</p>'}</section>`;
   renderInto($("#finances-content"), `<div class="stats"><div class="stat lead"><span class="meta">Left this month</span><strong${remaining < 0 ? ' class="late"' : ""}>${esc(money(remaining))}</strong></div>
+      ${stat("finance-cash", "cash", "Cash on hand", finances.cash === undefined ? "Add" : money(finances.cash))}
       ${stat("finance-income", "income", "Income", money(finances.budget.income))}
       ${stat("finance-tab", "budget", "Budget vs actual", `${money(planned)} / ${money(actual)}`, isBudget)}
       ${stat("finance-tab", "debt", "Total debt", money(debt), !isBudget)}</div>
-    ${isBudget ? billsCard : ""}
+    ${isBudget ? oneTimeCard() + billsCard : ""}
     <section class="card"><header class="card-header"><h2>${isBudget ? "Budget" : "Debts"}</h2><div class="header-actions">${isBudget ? "" : `<button type="button" data-action="letters-add" data-key="letters-add">${icon("scan")}Add letters</button>`}${iconButton("plus", isBudget ? "Add category" : "Add debt", { action: isBudget ? "finance-category-add" : "finance-debt-add", key: "finance-add" })}</div></header>
       ${isBudget ? others.length ? `<ul class="rows">${categoryRows(others)}</ul>` : `<p class="empty">No ${bills.length ? "other " : ""}categories yet.</p>` : debts ? `<ul class="rows">${debts}</ul>` : '<p class="empty">No debts tracked.</p>'}</section>
     ${planCard()}`);
   renderToday();
+}
+
+function oneTimeCard() {
+  const { late, upcoming, paid } = oneTimeBills(state.finances, today());
+  const total = (items) => esc(money(items.reduce((sum, item) => sum + item.amount, 0)));
+  const rows = (items) => items.map((item) => {
+    const overdue = late.includes(item), when = item.paidOn ? `Paid ${shortDate(parseDate(item.paidOn))}` : `${overdue ? "Past due," : "Due"} ${item.dueDate === localDate(today()) ? "today" : shortDate(parseDate(item.dueDate))}`;
+    return `<li class="row${item.paidOn ? " paid" : ""}">${check(item.paidOn, `Paid ${item.name}`, { action: "finance-once-paid", id: item.id, key: `once-paid:${item.id}` })}<button type="button" class="pick" data-action="finance-once-edit" data-id="${esc(item.id)}" data-key="once:${esc(item.id)}">
+      <span class="row-main">${esc(item.name)}<span class="meta${overdue ? " late" : ""}">${esc(when)}</span></span><span class="amount">${esc(money(item.amount))}</span></button></li>`;
+  }).join("");
+  const open = [...late, ...upcoming];
+  const summary = [late.length && `<span class="late">${total(late)} past due</span>`, upcoming.length && `<span>${total(upcoming)} coming up</span>`].filter(Boolean).join("");
+  return `<section class="card"><header class="card-header"><h2>Past due and one-time bills</h2>${iconButton("plus", "Add one-time bill", { action: "finance-once-add", key: "once-add" })}</header>
+    ${open.length ? `<p class="meta">${summary}</p><ul class="rows">${rows(open)}</ul>` : `<p class="empty">${paid.length ? "All paid." : "Nothing past due."}</p>`}
+    ${paid.length ? `<details class="fold" data-keep="once-paid"><summary data-key="once-paid"><span class="row-main">Paid</span><span class="meta">${paid.length}</span></summary><ul class="rows">${rows(paid)}</ul></details>` : ""}</section>`;
+}
+
+function openOneTimeBill(id = "") {
+  if (!state.finances) throw new Error("Finances are not ready. Refresh and try again.");
+  const item = id ? findOneTimeBill(state.finances, id) : null;
+  openEditor("finances", item ? "Edit bill" : "New one-time bill", `<form data-form="finance-once" data-id="${esc(id)}"><label>Name <input type="text" name="name" maxlength="100" value="${esc(item?.name ?? "")}" required></label>
+    <div class="pair"><label>Amount <input name="amount" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(item?.amount ?? "")}" required></label><label>Due date <input name="dueDate" type="date" value="${esc(item?.dueDate ?? "")}" required></label></div>
+    ${actions(saveButton(), item ? deleteButton("Delete", { action: "finance-once-delete", id }) : "")}</form>`);
+}
+
+function findOneTimeBill(data, id) {
+  const bill = data.bills?.find((item) => item.id === id);
+  if (!bill) throw new Error("That bill was not found. Refresh finances.");
+  return bill;
+}
+
+function saveOneTimeBill(form, values) {
+  const fields = { name: requireText(values.name, "Bill name", 100), amount: nonnegativeNumber(values.amount, "Amount"), dueDate: localDate(parseDate(values.dueDate)) };
+  updateFinances((data) => {
+    if (form.dataset.id) Object.assign(findOneTimeBill(data, form.dataset.id), fields);
+    else (data.bills ??= []).push({ id: crypto.randomUUID(), ...fields });
+  });
+  finishEditor();
 }
 
 function planCard() {
@@ -1869,6 +1924,10 @@ const ordinal = (day) => `${day}${day > 3 && day < 21 ? "th" : ["th", "st", "nd"
 function openFinance(kind, id = "", bill = false) {
   if (!state.finances) throw new Error("Finances are not ready. Refresh and try again.");
   const number = (name, label, value) => `<label>${label} <input name="${name}" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(value)}" required></label>`;
+  if (kind === "cash") {
+    openEditor("finances", "Cash on hand", `<form data-form="finance-cash">${number("cash", "Cash on hand", state.finances.cash ?? "")}${actions(saveButton())}</form>`);
+    return;
+  }
   if (kind === "income") {
     const { month, income } = state.finances.budget;
     openEditor("finances", "Income", `<form data-form="finance-budget">${number("income", "Monthly income", income)}<label>Budget month <input name="month" type="month" value="${esc(month)}" required></label>${actions(saveButton())}</form>`);
@@ -2231,6 +2290,7 @@ const forms = {
   },
   "habit-save": saveHabit,
   "habit-log": saveHabitLog,
+  "habit-note": (form, values) => { updateHabits((data) => setNote(data, form.dataset.day, values.note)); finishEditor(); },
   "routine-add": (form, values) => { saveRoutine(form, values); finishEditor(); },
   "routine-edit": (form, values) => { saveRoutine(form, values); finishEditor(); },
   "routine-export": async (form, values) => {
@@ -2254,6 +2314,12 @@ const forms = {
     });
     finishEditor();
   },
+  "finance-cash": (form, values) => {
+    const cash = nonnegativeNumber(values.cash, "Cash on hand");
+    updateFinances((data) => { data.cash = cash; });
+    finishEditor();
+  },
+  "finance-once": saveOneTimeBill,
   "finance-category": (form, values) => saveFinanceItem(form, values, "category"),
   "letter-save": saveLetter,
   "finance-debt": (form, values) => saveFinanceItem(form, values, "debt"),
@@ -2719,12 +2785,16 @@ const handlers = {
   "habit-select": ({ value }) => { state.habitId = value; renderRoutines(); },
   "habit-year": ({ offset }) => { state.habitYear = Math.min(today().getFullYear(), state.habitYear + Number(offset)); renderRoutines(); },
   "habit-log": ({ id, day }) => openHabitLog(id, day),
-  "habit-rate": ({ id, day, value }) => { updateHabits((data) => setEntry(data, id, day, { value })); finishEditor(); },
+  "habit-note": ({ day }) => openHabitNote(day),
+  "habit-rate": ({ id, day, value }) => {
+    updateHabits((data) => { setEntry(data, id, day, { value }); setNote(data, day, typedNote(day)); });
+    finishEditor();
+  },
   "habit-clear": ({ id, day }) => {
     const entry = habitEntry(id, day);
-    updateHabits((data) => setEntry(data, id, day, null));
+    updateHabits((data) => { setEntry(data, id, day, null); setNote(data, day, typedNote(day)); });
     $("#editor-dialog").close();
-    toast("Day cleared", { undo: () => run(async () => { await settle("habit-log"); updateHabits((data) => setEntry(data, id, day, entry)); }) });
+    toast("Rating cleared", { undo: () => run(async () => { await settle("habit-log"); updateHabits((data) => setEntry(data, id, day, entry)); }) });
   },
   "habit-add": () => openHabit(),
   "habit-edit": ({ id }) => openHabit(id),
@@ -2795,12 +2865,26 @@ const handlers = {
   "food-discard": () => discardPending("food", "foodKey", "food", loadFood),
 
   "finance-tab": ({ value }) => { state.financeTab = value; renderFinances(); },
+  "finance-cash": () => openFinance("cash"),
   "finance-income": () => openFinance("income"),
   "finance-paid": ({ kind, id }) => updateFinances((data) => {
     const item = (kind === "category" ? data.budget.categories : data.debts).find((entry) => entry.id === id);
     if (!item) throw new Error("That item was not found. Refresh finances.");
     togglePaid(item, today());
   }),
+  "finance-once-add": () => openOneTimeBill(),
+  "finance-once-edit": ({ id }) => openOneTimeBill(id),
+  "finance-once-paid": ({ id }) => updateFinances((data) => {
+    const bill = findOneTimeBill(data, id);
+    if (bill.paidOn) delete bill.paidOn;
+    else bill.paidOn = localDate(today());
+  }),
+  "finance-once-delete": async ({ id }) => {
+    const { name } = findOneTimeBill(state.finances, id);
+    if (!await ask(`Delete "${name}"?`) || !state.google) return;
+    updateFinances((data) => { data.bills = data.bills.filter((item) => item.id !== id); });
+    finishEditor();
+  },
   "finance-bill-add": () => openFinance("category", "", true),
   "finance-category-add": () => openFinance("category"),
   "finance-category-edit": ({ id }) => openFinance("category", id),

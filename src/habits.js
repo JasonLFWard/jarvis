@@ -1,6 +1,7 @@
 import { DriveSnapshotRepository } from "./drive-snapshot.js";
 
 export const MAX_LEVELS = 10;
+export const MAX_NOTE = 2000;
 export const QUALITY = ["Poor", "Fair", "Okay", "Good", "Great"];
 const ramp = (colors, build) => colors.map((color, index) => ({ id: String(index + 1), color, ...build(index) }));
 const BLUES = ["#cfe3f7", "#9dc4ec", "#659fdc", "#3a7cc4", "#245a98"];
@@ -63,6 +64,10 @@ export function validateHabits(data) {
       throw new Error("Habit data contains an invalid day.");
     }
   }
+  // Files saved before notes existed don't have any.
+  if (data.notes !== undefined && (!plain(data.notes) || !Object.entries(data.notes).every(([day, note]) => date(day) && text(note, MAX_NOTE, true)))) {
+    throw new Error("Habit data contains an invalid note.");
+  }
   return data;
 }
 
@@ -123,6 +128,14 @@ export function setEntry(data, id, day, entry) {
   if (!data.trackers.some((tracker) => tracker.id === id)) throw new Error("Habit not found. Refresh and try again.");
   if (entry) (data.entries[id] ??= {})[day] = entry;
   else if (data.entries[id]) delete data.entries[id][day];
+}
+
+// One note per day, shared by every tracker. An empty note removes it.
+export function setNote(data, day, value) {
+  const note = String(value ?? "").trim();
+  if (note.length > MAX_NOTE) throw new Error(`Notes must be at most ${MAX_NOTE} characters.`);
+  if (note) (data.notes ??= {})[day] = note;
+  else if (data.notes) delete data.notes[day];
 }
 
 export class DriveHabitsRepository extends DriveSnapshotRepository {
