@@ -288,9 +288,26 @@ html[data-theme="dark"] .focus-card { border-color: rgba(120, 200, 255, .3); box
 .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px; align-items: start; }
 .routine { border-top: 3px solid var(--event, var(--line)); }
 .routine .row-add { margin-top: 6px; }
-#food-content, #finances-content, .workouts { display: grid; gap: 16px; justify-items: stretch; }
-#food-content > .segmented { justify-self: start; }
+#routines-content, #food-content, #finances-content, .workouts { display: grid; gap: 16px; justify-items: stretch; }
+#routines-content > .segmented, #food-content > .segmented { justify-self: start; }
 #food-content .quick-add { margin: 0; }
+.swatch { flex: none; width: 20px; height: 20px; background: var(--level, transparent); border: 1px solid var(--control); border-radius: 6px; }
+.swatch[style] { border-color: transparent; }
+.pick[aria-pressed="true"] { background: var(--accent-soft); }
+.habit-tabs { margin-bottom: 12px; overflow-x: auto; scrollbar-width: none; }
+.habit-tabs .segmented { max-width: none; }
+.year-layout { display: grid; grid-template-columns: minmax(0, 560px) minmax(180px, 1fr); gap: 32px; align-items: start; }
+.year-grid { display: grid; grid-template-columns: 20px repeat(12, minmax(0, 1fr)); gap: 3px; }
+.year-label { display: grid; place-items: center; color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.year-day { width: 100%; height: 24px; min-height: 0; padding: 0; background: var(--raised); border-color: var(--line); border-radius: 6px; }
+.year-day.filled, .year-day.filled:hover { background: var(--level); border-color: transparent; }
+.year-day.now { border: 2px solid var(--ink); }
+.year-day:disabled { opacity: .35; cursor: default; }
+.year-day:focus-visible { border-radius: 6px; }
+.year-legend li { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.levels { display: grid; gap: 8px; margin-top: 8px; }
+.level-row { display: flex; align-items: center; gap: 8px; }
+.level-row input[type=color] { flex: none; width: 48px; padding: 5px; cursor: pointer; }
 .meal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 12px; }
 .meal-day { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 8px; padding: 14px 16px; background: var(--surface); border-radius: var(--radius); text-align: left; }
 .meal-day.today { border-color: var(--accent); }
@@ -440,6 +457,7 @@ form:has([name="dueDay"] option[value=""]:checked) .reminder-fields,
   .check { width: 44px; height: 44px; }
   .focus-card { grid-template-columns: 1fr; gap: 20px; padding: 22px 20px; }
   .focus-list { padding: 16px 0 0; border-left: 0; border-top: 1px solid var(--line); }
+  .year-layout { grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 650px) {

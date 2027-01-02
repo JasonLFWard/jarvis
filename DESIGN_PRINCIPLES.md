@@ -65,6 +65,8 @@ choices below unless the user asks to change them.
 - Show the daily top three in the next-task focus section.
 - Support routine building with selectable days and calendar export. Preserve
   bulk deletion of selected past and future routine occurrences or series.
+- Keep habits inside Routines. Each tracker has its own levels and colors, and the
+  year shows one tracker at a time.
 - Keep income, remaining money, budget vs actual, and total debt visible in
   finances. The income card opens its editor, and the budget and debt cards show
   their lists;

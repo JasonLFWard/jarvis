@@ -29,9 +29,9 @@ uncommitted edits. Connected testing still requires the Google setup and manual
 checks in step 4. The manual steps below remain available.
 
 On localhost, **Try local testing mode** opens the dashboard without Google
-sign-in. Tasks, events, routines, priorities, food, finances, fitness, and layout changes are kept
+sign-in. Tasks, events, routines, habits, priorities, food, finances, fitness, and layout changes are kept
 separately in this browser for that origin; they are not sent to Google.
-Submitted planner, food, finance, and fitness changes are stored locally
+Submitted planner, habit, food, finance, and fitness changes are stored locally
 immediately and the sync controls move them into local test storage. Unsubmitted forms are not
 saved. Clearing site data removes test data, and different ports have separate
 storage. Recipe-link imports still contact the external recipe service. Exit
@@ -239,6 +239,23 @@ them. Unsubmitted forms are not saved. Sync stops on a conflicting Drive copy;
 export pending changes under **Settings > Data** before discarding them. Avoid
 simultaneous edits in multiple tabs or devices because Drive writes are not
 atomic conditional updates. The planner file is limited to 1 MB.
+
+### Habits
+
+**Routines > Habits** tracks mood, sleep (hours and optional quality), physical
+activity (minutes and optional type), and any habits you add. Tap a tracker under
+Today to log it, or tap any past day in the year to fill it in, change it or clear
+it. Arrow keys move between days.
+
+Each tracker has its own levels and colors. A habit is rated either by picking a
+named level or by entering a number, such as steps, which takes the color of the
+highest level it reaches. The rating method is fixed once the habit is created.
+Editing number levels recolors past days; removing a named level clears the days
+that used it, after confirmation. A **Habits** card for Today is available in
+Settings.
+
+Habits sync like routines, in their own private Google Drive app-data file, which
+is also limited to 1 MB.
 
 ## Finances
 

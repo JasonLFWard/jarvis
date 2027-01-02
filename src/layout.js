@@ -4,6 +4,7 @@ export const TODAY_CARDS = [
   { id: "tasks", name: "Tasks", visible: true },
   { id: "schedule", name: "Schedule", visible: true },
   { id: "routines", name: "Routines", visible: true },
+  { id: "habits", name: "Habits", visible: false },
   { id: "meals", name: "Meals", visible: false },
   { id: "money", name: "Money", visible: false },
   { id: "workouts", name: "Workouts", visible: false },

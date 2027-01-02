@@ -14,6 +14,7 @@ import { putReminder, readTaskEvent, reminderTime, removeReminder, taskEvent, ta
 import { clockValue, monthCells } from "../src/picker.js";
 import { addToShopping } from "../src/shopping.js";
 import { LocalSnapshotRepository, LocalTestClient } from "../src/testing.js";
+import { DriveHabitsRepository, emptyHabits, entryText, levelFor, levelName, orphanedDays, readLevels, saveTracker, setEntry, validateHabits } from "../src/habits.js";
 import { DrivePlannerRepository, emptyPlanner, routineEvent, validatePlanner } from "../src/planner.js";
 
 const empty = () => ({ version: 1, recipes: [], meals: [], shopping: [] });
@@ -1179,4 +1180,59 @@ test("shopping amounts are added up and plain ingredients are listed once", () =
   addToShopping(items, "Rice", "Soup");
   addToShopping(items, "rice", "Curry");
   assert.deepEqual(items.map((item) => [item.name, item.source, item.checked]), [["Rice", "", true], ["Rice", "Soup, Curry", false]], "bought items stay as they are");
+});
+
+test("habits have configurable levels, and numbers take the highest level they reach", () => {
+  const data = emptyHabits();
+  const levels = readLevels("number", [{ id: "2", color: "#00ff00", value: "10000" }, { id: "1", color: "#ff0000", value: "0" }, { id: "", color: "#0000ff", value: "5000" }, { id: "", color: "#000000", value: "" }]);
+  assert.deepEqual(levels.map(({ id, from }) => [id, from]), [["1", 0], ["3", 5000], ["2", 10000]]);
+  const steps = { id: "steps", name: "Steps", kind: "number", unit: "steps", levels };
+  saveTracker(data, steps);
+  setEntry(data, "steps", "2028-02-29", { value: 9999 });
+  validateHabits(data);
+  assert.equal(levelFor(steps, { value: 9999 }).color, "#0000ff");
+  assert.equal(levelFor(steps, { value: 10000 }).color, "#00ff00");
+  assert.equal(levelFor(steps, undefined), null);
+  assert.equal(levelName(steps, levels[2]), `${(10000).toLocaleString()}+`);
+  assert.equal(entryText(data.trackers[1], { value: 7.5, quality: 4 }), `${(7.5).toLocaleString()} hours, Good quality`);
+  assert.throws(() => readLevels("number", [{ id: "1", color: "#ff0000", value: "5" }]), /start at 0/);
+  assert.throws(() => readLevels("number", [{ id: "1", color: "#ff0000", value: "0" }, { id: "2", color: "#ff0000", value: "0" }]), /different/);
+  assert.throws(() => readLevels("choice", [{ id: "1", color: "#ff0000", value: " " }]), /at least one/);
+});
+
+test("removing a habit level clears only the days that used it", () => {
+  const data = emptyHabits();
+  setEntry(data, "mood", "2027-01-01", { value: "1" });
+  setEntry(data, "mood", "2027-01-02", { value: "5" });
+  const mood = { ...data.trackers[0], levels: data.trackers[0].levels.slice(1) };
+  assert.deepEqual(orphanedDays(data, mood), ["2027-01-01"]);
+  saveTracker(data, mood);
+  assert.deepEqual(validateHabits(data).entries.mood, { "2027-01-02": { value: "5" } });
+  setEntry(data, "mood", "2027-01-02", null);
+  assert.deepEqual(data.entries.mood, {});
+});
+
+test("habit data rejects invalid days, values, colors and missing trackers", () => {
+  for (const change of [
+    (data) => setEntry(data, "mood", "2027-02-29", { value: "1" }),
+    (data) => setEntry(data, "mood", "2027-01-01", { value: "9" }),
+    (data) => setEntry(data, "sleep", "2027-01-01", { value: 25 }),
+    (data) => setEntry(data, "sleep", "2027-01-01", { value: 8, quality: 6 }),
+    (data) => { data.trackers[0].levels[0].color = "red;x"; },
+    (data) => { data.trackers.shift(); },
+    (data) => { data.entries.unknown = {}; },
+  ]) {
+    const data = emptyHabits();
+    change(data);
+    assert.throws(() => validateHabits(data), /Habit data/);
+  }
+});
+
+test("habits sync to their own private Drive file", async () => {
+  const drive = driveMock();
+  const repository = new DriveHabitsRepository(drive.client), base = emptyHabits(), data = emptyHabits();
+  setEntry(data, "mood", "2027-01-01", { value: "4" });
+  await repository.syncSnapshot(base, data);
+  assert.deepEqual((await repository.read()).data, data);
+  await assert.rejects(repository.syncSnapshot(base, emptyHabits()), /another device/);
 });

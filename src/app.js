@@ -11,6 +11,7 @@ import { cancelChime, focusLeft, focusSettings, isPaused, isRunning, readFocus, 
 import { LocalSnapshotRepository, LocalTestClient } from "./testing.js";
 import { previewRevision } from "./version.js";
 import { DrivePlannerRepository, emptyPlanner, routineEvent, validatePlanner } from "./planner.js";
+import { BUILT_IN, DriveHabitsRepository, MAX_LEVELS, QUALITY, daysInMonth, emptyHabits, entryText, levelFor, levelName, maxValue, orphanedDays, readLevels, saveTracker, setEntry, starterLevels, validateHabits } from "./habits.js";
 import { installPicker } from "./picker.js";
 import { $, ask, check, esc, icon, iconButton, isDirty, renderInto, segmented, toast } from "./ui.js";
 
@@ -19,6 +20,7 @@ const LOCAL_HOST = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostnam
 const VIEWS = { today: "Today", tasks: "Tasks", calendar: "Calendar", routines: "Routines", food: "Food", finances: "Finances", fitness: "Fitness" };
 const STORES = {
   planner: { name: "Routines and priorities", prefix: "planner", pending: "pendingPlanner", backup: true },
+  habits: { name: "Habits", prefix: "habits", pending: "pendingHabits", backup: true },
   food: { name: "Food", prefix: "food", pending: "pendingFood", backup: true },
   finances: { name: "Finances", prefix: "finance", pending: "pendingFinances", backup: false },
   fitness: { name: "Fitness", prefix: "fitness", pending: "pendingFitness", backup: true },
@@ -40,6 +42,8 @@ const freshData = () => ({
   letterStore: null, letterJob: null,
   fitnessRepo: null, fitness: null, fitnessSha: null, fitnessBusy: false, fitnessKey: null, pendingFitness: null,
   plannerRepo: null, planner: null, plannerSha: null, plannerBase: null, plannerBusy: false, plannerKey: null, pendingPlanner: null,
+  habitsRepo: null, habits: null, habitsSha: null, habitsBusy: false, habitsKey: null, pendingHabits: null,
+  routineTab: "routines", habitId: "mood", habitYear: today().getFullYear(),
   guidedWorkout: null, guidedTimer: null, layoutKey: null, cards: readCards(null),
   lists: [], events: [], todayEvents: [], day: localDate(today()), taskBusy: new Set(), taskReminders: new Map(), reminderCleanup: null,
   taskList: "", taskSelecting: false, taskSelection: new Set(),
@@ -267,6 +271,7 @@ async function connectGoogle(token, expiresAt) {
   state.fitnessRepo = new DriveFitnessRepository(state.google);
   state.letterStore = new DriveLetterStore(state.google);
   state.plannerRepo = new DrivePlannerRepository(state.google);
+  state.habitsRepo = new DriveHabitsRepository(state.google);
   watchExpiry(expiresAt);
   openDashboard();
   const client = state.google;
@@ -282,6 +287,7 @@ async function connectTesting() {
   state.letterStore = new LocalLetterStore();
   state.fitnessRepo = new LocalSnapshotRepository(localStorage, "fitness", emptyFitness, validateFitness);
   state.plannerRepo = new LocalSnapshotRepository(localStorage, "planner", emptyPlanner, validatePlanner);
+  state.habitsRepo = new LocalSnapshotRepository(localStorage, "habits", emptyHabits, validateHabits);
   openDashboard();
   const client = state.google;
   await Promise.all([refreshGoogle(), initializeData(client)]);
@@ -309,6 +315,7 @@ async function initializeData(client) {
   };
   await Promise.all([
     guarded("planner", () => initializePlanner(id)),
+    guarded("habits", () => initializeHabits(id)),
     guarded("fitness", () => initializeFitness(id)),
     guarded("finances", async () => { initializeFinances(id); await loadFinances(); }),
     guarded("food", () => initializeFood(id)),
@@ -664,6 +671,83 @@ async function syncPlanner() {
   }
 }
 
+async function initializeHabits(permissionId) {
+  state.habitsKey = state.testing ? "jarvis-local-test-pending-habits" : `jarvis-habits-pending-${permissionId}`;
+  const stored = localStorage.getItem(state.habitsKey);
+  if (!stored) return loadHabits();
+  const pending = JSON.parse(stored);
+  validateHabits(pending.base);
+  validateHabits(pending.data);
+  state.pendingHabits = pending;
+  state.habits = pending.data;
+  renderHabits();
+  setSync("habits", "pending");
+}
+
+async function loadHabits({ force = false } = {}) {
+  if (!state.habitsRepo || state.habitsBusy || editorOpen("habits")) return;
+  if (state.pendingHabits) throw new Error("Sync or export and discard pending habit changes before refreshing.");
+  const repo = state.habitsRepo;
+  state.habitsBusy = true;
+  try {
+    const result = await repo.read();
+    if (state.habitsRepo !== repo) return;
+    if (force || state.habits === null || result.sha !== state.habitsSha) {
+      state.habits = result.data;
+      state.habitsSha = result.sha;
+      renderHabits();
+    }
+    setSync("habits", "ok");
+  } catch (error) {
+    if (state.habitsRepo === repo) setSync("habits", "error", "Could not load");
+    throw error;
+  } finally {
+    if (state.habitsRepo === repo) state.habitsBusy = false;
+  }
+}
+
+function updateHabits(change) {
+  if (!state.habitsRepo || !state.habitsKey || !state.habits) throw new Error("Habits are not ready. Refresh and try again.");
+  if (state.habitsBusy) throw new Error("Habit sync is in progress. Try again.");
+  if (localStorage.getItem(state.habitsKey) !== (state.pendingHabits ? JSON.stringify(state.pendingHabits) : null)) {
+    throw new Error("Habit changes in another tab differ from this page. Reload before saving.");
+  }
+  const data = structuredClone(state.habits);
+  change(data);
+  validateHabits(data);
+  if (new TextEncoder().encode(JSON.stringify(data)).length > 1_000_000) throw new Error("Habit data exceeds 1 MB; nothing was saved.");
+  const pending = { base: state.pendingHabits?.base || state.habits, data };
+  localStorage.setItem(state.habitsKey, JSON.stringify(pending));
+  state.pendingHabits = pending;
+  state.habits = data;
+  renderHabits();
+  setSync("habits", "pending");
+}
+
+async function syncHabits() {
+  if (!state.habitsRepo || !state.habitsKey || !state.pendingHabits || state.habitsBusy) return;
+  const repo = state.habitsRepo, key = state.habitsKey, pending = state.pendingHabits;
+  const serialized = JSON.stringify(pending);
+  if (localStorage.getItem(key) !== serialized) throw new Error("Habit changes in another tab differ from this page. Reload before syncing.");
+  state.habitsBusy = true;
+  setSync("habits", "busy");
+  try {
+    const result = await repo.syncSnapshot(pending.base, pending.data);
+    if (localStorage.getItem(key) !== serialized) throw new Error("Habit changes were modified in another tab during sync. Reload to review them.");
+    localStorage.removeItem(key);
+    if (state.habitsRepo === repo) {
+      state.pendingHabits = null;
+      state.habitsSha = result.sha;
+      setSync("habits", "ok");
+    }
+  } catch (error) {
+    if (state.habitsRepo === repo) setSync("habits", "error", "Sync failed");
+    throw error;
+  } finally {
+    if (state.habitsRepo === repo) state.habitsBusy = false;
+  }
+}
+
 async function loadFood({ quiet = false, force = false } = {}) {
   if (!state.foodRepo || state.foodBusy || (quiet && editorOpen("food"))) return;
   if (state.pendingFood) {
@@ -761,7 +845,7 @@ function updatePlanner(change) {
 
 // Waits briefly for a running sync instead of rejecting the user's change.
 async function settle(action) {
-  const flag = /^(routine|priority|planner)-/.test(action) ? "plannerBusy" : /^(food|recipe|shopping|meal)-/.test(action) ? "foodBusy" :
+  const flag = /^(routine|priority|planner)-/.test(action) ? "plannerBusy" : /^habits?-/.test(action) ? "habitsBusy" : /^(food|recipe|shopping|meal)-/.test(action) ? "foodBusy" :
     /^fitness-(?!session)/.test(action) ? "fitnessBusy" : null;
   for (let attempt = 0; flag && state[flag] && attempt < 50; attempt++) await new Promise((resolve) => setTimeout(resolve, 100));
 }
@@ -947,6 +1031,7 @@ function renderToday() {
     tasks: () => card("Tasks", "tasks", tasksCard()),
     schedule: () => card("Schedule", "calendar", scheduleCard()),
     routines: () => card("Routines", "routines", routinesCard()),
+    habits: () => card("Habits", "routines", habitRows("today-habit")),
     meals: () => card("Meals", "food", mealsCard()),
     money: () => card("Money", "finances", moneyCard()),
     workouts: () => card("Workouts", "fitness", workoutsCard()),
@@ -1297,15 +1382,155 @@ function renderPlanner() {
 }
 
 function renderRoutines() {
-  if (!state.planner) return;
-  const add = `<button type="button" class="primary" data-action="routine-add" data-key="routine-add">${icon("plus")}Routine</button>`;
-  renderInto($("#routines-actions"), add);
-  renderInto($("#routines-content"), state.planner.routines.length ? `<div class="card-grid">${state.planner.routines.map((routine) => `<section class="card routine"${colorStyle(routine.colorId)}>
+  const habits = state.routineTab === "habits", [action, label] = habits ? ["habit-add", "Habit"] : ["routine-add", "Routine"];
+  renderInto($("#routines-actions"), (habits ? state.habits : state.planner)
+    ? `<button type="button" class="primary" data-action="${action}" data-key="${action}">${icon("plus")}${label}</button>` : "");
+  renderInto($("#routines-content"), segmented("Section", "routine-tab", [["routines", "Routines"], ["habits", "Habits"]], state.routineTab) +
+    (habits ? habitsMarkup() : routinesMarkup()));
+}
+
+function routinesMarkup() {
+  if (!state.planner) return '<p class="empty">Loading…</p>';
+  return state.planner.routines.length ? `<div class="card-grid">${state.planner.routines.map((routine) => `<section class="card routine"${colorStyle(routine.colorId)}>
       <header class="card-header"><div><h2>${esc(routine.name)}</h2><p class="meta"><span>${esc(dayText(routine.days))}</span><span>${esc(clockText(routine.start))} – ${esc(clockText(routine.end))}${routine.end < routine.start ? " next day" : ""}</span></p></div>
         ${iconButton("edit", `Edit ${routine.name}`, { action: "routine-edit", id: routine.id, key: `routine-edit:${routine.id}` })}</header>
       ${routine.steps.length ? `${bar(routineProgress(routine).length, routine.steps.length)}${routineSteps(routine)}` : ""}
       <button type="button" class="row-add" data-action="routine-export" data-id="${esc(routine.id)}" data-key="routine-export:${esc(routine.id)}">${icon("calendar")}Export to calendar</button></section>`).join("")}</div>`
-    : '<p class="empty">No routines yet. Start with one small one.</p>');
+    : '<p class="empty">No routines yet. Start with one small one.</p>';
+}
+
+// ---------- Habits ----------
+
+function renderHabits() {
+  renderToday();
+  renderRoutines();
+}
+
+const habitEntry = (id, day) => state.habits.entries[id]?.[day];
+const swatch = (level) => `<span class="swatch"${level ? ` style="--level:${esc(level.color)}"` : ""} aria-hidden="true"></span>`;
+
+function findTracker(id) {
+  if (!state.habits) throw new Error("Habits are not ready. Refresh and try again.");
+  const tracker = state.habits.trackers.find((item) => item.id === id);
+  if (!tracker) throw new Error("Habit not found. Refresh and try again.");
+  return tracker;
+}
+
+function habitRows(prefix) {
+  if (!state.habits) return '<p class="empty">Loading…</p>';
+  const day = localDate(today());
+  return `<ul class="rows">${state.habits.trackers.map((tracker) => {
+    const entry = habitEntry(tracker.id, day);
+    return `<li><button type="button" class="pick" data-action="habit-log" data-id="${esc(tracker.id)}" data-day="${day}" data-key="${prefix}:${esc(tracker.id)}">${swatch(levelFor(tracker, entry))}<span class="row-main">${esc(tracker.name)}</span><span class="meta">${entry ? esc(entryText(tracker, entry)) : "Log"}</span></button></li>`;
+  }).join("")}</ul>`;
+}
+
+function habitYear(tracker) {
+  const now = localDate(today()), year = state.habitYear, days = state.habits.entries[tracker.id] ?? {};
+  const months = Array.from({ length: 12 }, (_, month) => new Date(year, month, 1));
+  const inYear = Object.keys(days).filter((day) => day.startsWith(`${year}-`)).sort();
+  // One day is in the tab order; arrow keys reach the rest.
+  const entryPoint = year === today().getFullYear() ? now : inYear.at(-1) ?? localDate(months[0]);
+  const cells = Array.from({ length: 31 }, (_, index) => `<span class="year-label">${index + 1}</span>${months.map((first, month) => {
+    if (index >= daysInMonth(year, month)) return "<span></span>";
+    const date = new Date(year, month, index + 1), day = localDate(date), level = levelFor(tracker, days[day]);
+    const label = `${date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}: ${days[day] ? entryText(tracker, days[day]) : "Not logged"}`;
+    return `<button type="button" class="year-day${level ? " filled" : ""}${day === now ? " now" : ""}"${level ? ` style="--level:${esc(level.color)}"` : ""} data-action="habit-log" data-id="${esc(tracker.id)}" data-day="${day}" data-key="year:${day}" aria-label="${esc(label)}" title="${esc(label)}" tabindex="${day === entryPoint ? 0 : -1}"${day > now ? " disabled" : ""}></button>`;
+  }).join("")}`).join("");
+  const counts = new Map();
+  for (const day of inYear) { const level = levelFor(tracker, days[day]); counts.set(level, (counts.get(level) ?? 0) + 1); }
+  return `<div class="year-layout"><div class="year-grid" role="group" aria-label="${esc(tracker.name)}, ${year}"><span></span>${months.map((first) =>
+      `<span class="year-label"><span aria-hidden="true">${esc(first.toLocaleDateString(undefined, { month: "narrow" }))}</span><span class="sr-only">${esc(first.toLocaleDateString(undefined, { month: "long" }))}</span></span>`).join("")}${cells}</div>
+    <div class="year-legend"><h3>${plural(inYear.length, "day")} logged</h3><ul>${tracker.levels.map((level) =>
+      `<li>${swatch(level)}<span class="row-main">${esc(levelName(tracker, level))}${tracker.kind === "number" && tracker.unit ? ` ${esc(tracker.unit)}` : ""}</span><span class="meta">${counts.get(level) ?? 0}</span></li>`).join("")}</ul></div></div>`;
+}
+
+function habitsMarkup() {
+  if (!state.habits) return '<p class="empty">Loading…</p>';
+  const { trackers } = state.habits, tracker = trackers.find((item) => item.id === state.habitId) ?? trackers[0];
+  return `<section class="card"><header class="card-header"><h2>Today</h2></header>${habitRows("habit-today")}</section>
+    <section class="card"><div class="habit-tabs" data-scroll="habit-tabs">${segmented("Tracker", "habit-select", trackers.map((item) => [item.id, item.name]), tracker.id)}</div>
+      <header class="card-header"><h2>${esc(tracker.name)}</h2><span class="spacer"></span>
+        ${iconButton("left", "Previous year", { action: "habit-year", offset: -1, key: "year-previous" })}<strong>${state.habitYear}</strong>
+        ${state.habitYear < today().getFullYear() ? iconButton("right", "Next year", { action: "habit-year", offset: 1, key: "year-next" }) : ""}
+        ${iconButton("edit", `Edit ${tracker.name}`, { action: "habit-edit", id: tracker.id, key: "habit-edit" })}</header>
+      ${habitYear(tracker)}</section>`;
+}
+
+function openHabitLog(id, day) {
+  const tracker = findTracker(id), entry = habitEntry(id, day), data = { id, day };
+  if (day > localDate(today())) throw new Error("That day hasn't happened yet.");
+  const title = `${tracker.name} · ${day === localDate(today()) ? "Today" : shortDate(parseDate(day))}`;
+  const clear = entry ? deleteButton("Clear", { action: "habit-clear", ...data }) : "";
+  if (tracker.kind === "choice") {
+    openEditor("habits", title, `<ul class="rows">${tracker.levels.map((level) =>
+      `<li><button type="button" class="pick" data-action="habit-rate" data-id="${esc(id)}" data-day="${day}" data-value="${esc(level.id)}" aria-pressed="${entry?.value === level.id}">${swatch(level)}<span class="row-main">${esc(level.label)}</span></button></li>`).join("")}</ul>${clear ? actions("", clear) : ""}`);
+    return;
+  }
+  const label = id === "sleep" ? "Hours slept" : id === "activity" ? "Minutes" : tracker.unit || "Amount";
+  openEditor("habits", title, `<form data-form="habit-log" data-id="${esc(id)}" data-day="${day}">
+    <label>${esc(label)} <input name="value" type="number" min="0" max="${maxValue(id)}" step="any" inputmode="decimal" value="${entry?.value ?? ""}" required></label>
+    ${id === "sleep" ? `<label>Quality (optional) <select name="quality"><option value="">Not rated</option>${QUALITY.map((name, index) => `<option value="${index + 1}"${entry?.quality === index + 1 ? " selected" : ""}>${name}</option>`).join("")}</select></label>` : ""}
+    ${id === "activity" ? `<label>What you did (optional) <input type="text" name="type" maxlength="60" placeholder="Walk, gym, swim" value="${esc(entry?.type ?? "")}"></label>` : ""}
+    ${actions(saveButton(), clear)}</form>`);
+}
+
+function levelRow(kind, level) {
+  const choice = kind === "choice";
+  return `<li class="level-row" data-level="${esc(level.id ?? "")}"><input type="color" name="color" value="${esc(level.color)}" aria-label="Level color">
+    <input type="text" name="label" maxlength="60" placeholder="Level name" aria-label="Level name" value="${esc(level.label ?? "")}"${choice ? "" : " hidden disabled"}>
+    <input type="number" name="from" min="0" max="1000000" step="any" inputmode="decimal" placeholder="Starts at" aria-label="Level starts at" value="${level.from ?? ""}"${choice ? " hidden disabled" : ""}>
+    ${iconButton("close", "Remove level", { action: "habit-level-remove" })}</li>`;
+}
+
+const levelHint = (kind) => kind === "choice" ? "Name each level and pick its color."
+  : "Enter the number each level starts at. One must start at 0.";
+
+function openHabit(id = "") {
+  if (!state.habits) throw new Error("Habits are not ready. Refresh and try again.");
+  const tracker = id ? findTracker(id) : null, kind = tracker?.kind ?? "choice", builtIn = BUILT_IN.includes(id);
+  openEditor("habits", tracker ? `Edit ${tracker.name}` : "New habit", `<form data-form="habit-save" data-id="${esc(id)}" data-kind="${kind}">
+    ${builtIn ? "" : `<label>Name <input type="text" name="name" maxlength="100" value="${esc(tracker?.name ?? "")}" required></label>`}
+    ${tracker ? "" : `<fieldset class="modes"><legend>How you'll rate it</legend>
+      <label><input type="radio" name="kind" value="choice" checked><span><strong>Pick a level</strong><small class="muted">Such as Not at all to Fully</small></span></label>
+      <label><input type="radio" name="kind" value="number"><span><strong>Enter a number</strong><small class="muted">Such as steps, pages or glasses</small></span></label></fieldset>`}
+    ${builtIn ? "" : `<label data-unit${kind === "number" ? "" : " hidden"}>Unit (optional) <input type="text" name="unit" maxlength="30" placeholder="steps" value="${esc(tracker?.unit ?? "")}"></label>`}
+    <fieldset><legend>Levels</legend><p class="hint" data-level-hint>${levelHint(kind)}</p>
+      <ul class="levels">${(tracker?.levels ?? starterLevels(kind)).map((level) => levelRow(kind, level)).join("")}</ul>
+      <button type="button" class="row-add" data-action="habit-level-add">${icon("plus")}Level</button></fieldset>
+    ${actions(saveButton(), tracker && !builtIn ? deleteButton("Delete", { action: "habit-delete", id }) : "")}</form>`);
+}
+
+async function saveHabit(form, values) {
+  const { id, kind } = form.dataset, previous = id ? findTracker(id) : null;
+  const rows = [...form.querySelectorAll(".level-row")].map((row) => ({
+    id: row.dataset.level, color: row.querySelector("[name='color']").value,
+    value: row.querySelector(kind === "choice" ? "[name='label']" : "[name='from']").value,
+  }));
+  const builtIn = BUILT_IN.includes(id);
+  const tracker = {
+    id: id || crypto.randomUUID(), name: builtIn ? previous.name : requireText(values.name, "Habit name", 100), kind,
+    unit: builtIn ? previous.unit : kind === "number" ? String(values.unit ?? "").trim() : "", levels: readLevels(kind, rows),
+  };
+  const cleared = orphanedDays(state.habits, tracker).length, client = state.google;
+  if (cleared) {
+    if (!await ask(`Clear ${plural(cleared, "day")}?`, { detail: "They were rated with a level you removed.", confirm: "Remove level" }) || !client || state.google !== client) return;
+    await settle("habit-save");
+  }
+  updateHabits((data) => saveTracker(data, tracker));
+  state.habitId = tracker.id;
+  renderRoutines();
+  finishEditor();
+}
+
+function saveHabitLog(form, values) {
+  const { id, day } = form.dataset;
+  if (values.value === "") throw new Error("Enter a number.");
+  const type = String(values.type ?? "").trim();
+  updateHabits((data) => setEntry(data, id, day, {
+    value: Number(values.value), ...(values.quality ? { quality: Number(values.quality) } : {}), ...(type ? { type } : {}),
+  }));
+  finishEditor();
 }
 
 function openRoutine(action, id = "") {
@@ -2004,6 +2229,8 @@ const forms = {
     $("#session-body button")?.focus();
     state.guidedTimer = setInterval(updateSessionClock, 250);
   },
+  "habit-save": saveHabit,
+  "habit-log": saveHabitLog,
   "routine-add": (form, values) => { saveRoutine(form, values); finishEditor(); },
   "routine-edit": (form, values) => { saveRoutine(form, values); finishEditor(); },
   "routine-export": async (form, values) => {
@@ -2487,6 +2714,39 @@ const handlers = {
     updatePlanner((data) => { data.routines = data.routines.filter((item) => item.id !== id); });
     finishEditor();
   },
+  "routine-tab": ({ value }) => { state.routineTab = value; renderRoutines(); },
+
+  "habit-select": ({ value }) => { state.habitId = value; renderRoutines(); },
+  "habit-year": ({ offset }) => { state.habitYear = Math.min(today().getFullYear(), state.habitYear + Number(offset)); renderRoutines(); },
+  "habit-log": ({ id, day }) => openHabitLog(id, day),
+  "habit-rate": ({ id, day, value }) => { updateHabits((data) => setEntry(data, id, day, { value })); finishEditor(); },
+  "habit-clear": ({ id, day }) => {
+    const entry = habitEntry(id, day);
+    updateHabits((data) => setEntry(data, id, day, null));
+    $("#editor-dialog").close();
+    toast("Day cleared", { undo: () => run(async () => { await settle("habit-log"); updateHabits((data) => setEntry(data, id, day, entry)); }) });
+  },
+  "habit-add": () => openHabit(),
+  "habit-edit": ({ id }) => openHabit(id),
+  "habit-level-add": () => {
+    const list = $("#editor-body .levels"), { kind } = list.closest("form").dataset;
+    if (list.children.length >= MAX_LEVELS) throw new Error(`Use at most ${MAX_LEVELS} levels.`);
+    list.insertAdjacentHTML("beforeend", levelRow(kind, { color: list.lastElementChild?.querySelector("[name='color']").value ?? "#659fdc" }));
+    list.lastElementChild.querySelector("input:not([type=color]):not([hidden])").focus();
+  },
+  "habit-level-remove": (data, button) => { button.closest("li").remove(); $("#editor-body [data-action='habit-level-add']").focus(); },
+  "habit-delete": async ({ id }) => {
+    const tracker = findTracker(id), logged = Object.keys(state.habits.entries[id] ?? {}).length;
+    if (!await ask(`Delete "${tracker.name}"?`, { detail: logged ? `Its ${plural(logged, "logged day")} will be deleted too.` : "" }) || !state.google) return;
+    await settle("habit-delete");
+    updateHabits((data) => { data.trackers = data.trackers.filter((item) => item.id !== id); delete data.entries[id]; });
+    finishEditor();
+  },
+  "habits-sync": syncHabits,
+  "habits-refresh": () => loadHabits({ force: true }),
+  "habits-export": () => exportPending("habits"),
+  "habits-discard": () => discardPending("habits", "habitsKey", "habits", loadHabits),
+
   "planner-sync": syncPlanner,
   "planner-refresh": () => loadPlanner({ force: true }),
   "planner-export": () => exportPending("planner"),
@@ -2652,6 +2912,13 @@ $("#editor-body").addEventListener("change", (event) => {
     else everyDay.value = "";
     return;
   }
+  if (form?.dataset.form === "habit-save" && target.name === "kind") {
+    form.dataset.kind = target.value;
+    form.querySelector("[data-unit]").hidden = target.value !== "number";
+    form.querySelector("[data-level-hint]").textContent = levelHint(target.value);
+    form.querySelector(".levels").innerHTML = starterLevels(target.value).map((level) => levelRow(target.value, level)).join("");
+    return;
+  }
   if (!form?.elements.start || !form.elements.end) return;
   const { start, end } = form.elements;
   if (target.name === "allDay") {
@@ -2667,6 +2934,20 @@ $("#editor-body").addEventListener("change", (event) => {
     if (!Number.isNaN(moved.valueOf())) end.value = start.type === "date" ? localDate(moved) : localDateTimeInput(moved);
     form.dataset.start = start.value;
   }
+});
+// Arrow keys move around the year, skipping gaps at the end of short months.
+$("#main").addEventListener("keydown", (event) => {
+  const cell = event.target.closest(".year-day"), step = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
+  if (!cell || !step) return;
+  event.preventDefault();
+  const [year, month, day] = cell.dataset.day.split("-").map(Number), to = month - 1 + step[0];
+  if (to < 0 || to > 11) return;
+  const date = step[0] ? new Date(year, to, Math.min(day, daysInMonth(year, to))) : new Date(year, to, day + step[1]);
+  const next = cell.parentElement.querySelector(`[data-day="${localDate(date)}"]:not(:disabled)`);
+  if (!next) return;
+  cell.tabIndex = -1;
+  next.tabIndex = 0;
+  next.focus();
 });
 $("#main").addEventListener("contextmenu", (event) => {
   const day = event.target.closest("[data-calendar-day]");
@@ -2763,7 +3044,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) refr
 
 function syncStores() {
   for (const [store, repo, key, sync, load] of [
-    ["planner", "plannerRepo", "plannerKey", syncPlanner, loadPlanner], ["food", "foodRepo", "foodKey", syncFood, () => loadFood({ quiet: true })],
+    ["planner", "plannerRepo", "plannerKey", syncPlanner, loadPlanner], ["habits", "habitsRepo", "habitsKey", syncHabits, loadHabits], ["food", "foodRepo", "foodKey", syncFood, () => loadFood({ quiet: true })],
     ["finances", "financeRepo", "financesKey", syncFinances, () => loadFinances({ quiet: true })], ["fitness", "fitnessRepo", "fitnessKey", syncFitness, loadFitness],
   ]) {
     if (!state[repo] || !state[key]) continue;
